@@ -12,3 +12,7 @@
 - **Mic Switcher**：透過 PipeWire (`wpctl`) 動態探索系統音訊輸入源，在 `Chromecast Remote` 與筆電／桌面預設麥克風之間快速切換（可由 UI 點擊或遙控器 `Input` 鍵 `KEY_TV` 觸發，並透過桌面通知提示）。
 - **Control Center (Tray + Web UI)**：面向完整發行版的圖形控制中心。由 GNOME 系統列 Tray 圖示（提供快速切麥克風與狀態檢視）與本機 Web UI（提供完整設定、按鍵映射編輯、即時診斷與服務管理）組成。
 - **語音模式（Hold-to-Talk / Toggle）**：`Hold-to-Talk` 為按住語音鍵說話、放開上屏；`Toggle` 為按一下開始持續收音、再按一下結束。搭配 **Auto-Reopen（自動分段續錄）** 可在到達韌體約 60 秒串流上限時自動分段上屏並透過 D-Bus `MicOpen` 續錄。
+- **Command Macro**：綁定在遙控器單鍵或 Quick Command Palette 內的 AI CLI 指令動作（包含來源前綴 `/`、`$` 或無前綴、指令字串，以及是否自動送出 `Enter`），透過剪貼簿貼上＋虛擬鍵盤送出。
+- **Quick Command Palette**：遙控器端極簡快速指令選單，僅保留 `Pinned（釘選常用）`、`Recent（最近使用）`、`All（全部）` 三個扁平分頁，支援方向鍵導覽與語音模糊篩選。
+- **Skill Discovery**：自動掃描本機 AI CLI 設定目錄（如 `~/.claude/`、`~/.codex/`、`~/.config/opencode/`、`~/.gemini/config/skills/`）與內建指令，作為 Web UI 管理釘選清單與模糊比對的資料來源。
+- **Hex Vocabulary Sync**：透過 `hex vocabulary add/remove/list` CLI 將常用的 Skill 名稱、Slash Command 與同音別名（"sounds like" spellings）同步寫入 `Hex` 詞彙庫，從語音辨識引擎端直接提升準確率。

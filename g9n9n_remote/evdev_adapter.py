@@ -4,28 +4,9 @@ from collections.abc import Iterable
 
 from g9n9n_remote.discovery import InputDeviceInfo
 from g9n9n_remote.events import KeyEvent
-from g9n9n_remote.keycodes import (
-    EV_KEY,
-    KEY_DOWN,
-    KEY_ENTER,
-    KEY_LEFT,
-    KEY_LEFTALT,
-    KEY_LEFTCTRL,
-    KEY_RIGHT,
-    KEY_SPACE,
-    KEY_UP,
-)
+from g9n9n_remote.keycodes import EMITTED_KEYCODES, EV_KEY
 
-UINPUT_KEY_CAPABILITIES: tuple[int, ...] = (
-    KEY_UP,
-    KEY_DOWN,
-    KEY_LEFT,
-    KEY_RIGHT,
-    KEY_ENTER,
-    KEY_LEFTCTRL,
-    KEY_LEFTALT,
-    KEY_SPACE,
-)
+UINPUT_KEY_CAPABILITIES: tuple[int, ...] = EMITTED_KEYCODES
 
 
 class EvdevInputSource:

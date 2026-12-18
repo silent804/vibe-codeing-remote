@@ -6,11 +6,25 @@ from dataclasses import dataclass
 from g9n9n_remote.events import KeyEvent, VirtualKeyboardSink
 from g9n9n_remote.keycodes import (
     KEY_ASSISTANT,
+    KEY_BACK,
+    KEY_C,
     KEY_DOWN,
     KEY_ENTER,
+    KEY_ESC,
+    KEY_HOME,
+    KEY_HOMEPAGE,
     KEY_LEFT,
     KEY_LEFTALT,
     KEY_LEFTCTRL,
+    KEY_LEFTSHIFT,
+    KEY_MACRO1,
+    KEY_MACRO2,
+    KEY_MEDIA,
+    KEY_MUTE,
+    KEY_PAGEDOWN,
+    KEY_PAGEUP,
+    KEY_PROG1,
+    KEY_PROG2,
     KEY_RIGHT,
     KEY_SEARCH,
     KEY_SELECT,
@@ -18,8 +32,13 @@ from g9n9n_remote.keycodes import (
     KEY_STATE_PRESS,
     KEY_STATE_RELEASE,
     KEY_STATE_REPEAT,
+    KEY_TAB,
+    KEY_U,
     KEY_UP,
     KEY_VOICECOMMAND,
+    KEY_VOLUMEDOWN,
+    KEY_VOLUMEUP,
+    KEY_WWW,
 )
 
 
@@ -29,11 +48,16 @@ class KeyCombo:
 
     key: int
     modifiers: tuple[int, ...] = ()
+    allow_repeat: bool = True
 
 
 KeyMapping = int | KeyCombo
 
 VOICE_HOTKEY = KeyCombo(key=KEY_SPACE, modifiers=(KEY_LEFTCTRL, KEY_LEFTALT))
+CTRL_C_COMBO = KeyCombo(key=KEY_C, modifiers=(KEY_LEFTCTRL,), allow_repeat=False)
+SHIFT_TAB_COMBO = KeyCombo(key=KEY_TAB, modifiers=(KEY_LEFTSHIFT,), allow_repeat=False)
+ALT_TAB_COMBO = KeyCombo(key=KEY_TAB, modifiers=(KEY_LEFTALT,), allow_repeat=False)
+CTRL_U_COMBO = KeyCombo(key=KEY_U, modifiers=(KEY_LEFTCTRL,), allow_repeat=False)
 
 DEFAULT_KEY_MAP: dict[int, KeyMapping] = {
     KEY_UP: KEY_UP,
@@ -42,10 +66,23 @@ DEFAULT_KEY_MAP: dict[int, KeyMapping] = {
     KEY_RIGHT: KEY_RIGHT,
     KEY_SELECT: KEY_ENTER,
     KEY_ENTER: KEY_ENTER,
+    KEY_VOLUMEUP: KEY_PAGEUP,
+    KEY_VOLUMEDOWN: KEY_PAGEDOWN,
     KEY_ASSISTANT: VOICE_HOTKEY,
     KEY_SEARCH: VOICE_HOTKEY,
     KEY_VOICECOMMAND: VOICE_HOTKEY,
+    KEY_MUTE: CTRL_C_COMBO,
+    KEY_HOMEPAGE: SHIFT_TAB_COMBO,
+    KEY_HOME: SHIFT_TAB_COMBO,
+    KEY_MACRO1: ALT_TAB_COMBO,
+    KEY_WWW: ALT_TAB_COMBO,
+    KEY_PROG1: ALT_TAB_COMBO,
+    KEY_MACRO2: CTRL_U_COMBO,
+    KEY_MEDIA: CTRL_U_COMBO,
+    KEY_PROG2: CTRL_U_COMBO,
 }
+
+DEFAULT_LONG_PRESS_THRESHOLD = 0.5
 
 
 class KeyMapper:
@@ -55,13 +92,21 @@ class KeyMapper:
         self,
         sink: VirtualKeyboardSink,
         key_map: Mapping[int, KeyMapping] | None = None,
+        long_press_threshold: float = DEFAULT_LONG_PRESS_THRESHOLD,
     ) -> None:
         self._sink = sink
         self._key_map = DEFAULT_KEY_MAP if key_map is None else dict(key_map)
+        self._long_press_threshold = long_press_threshold
         self._pressed_keys: list[int] = []
+        self._back_pressed_at: float | None = None
+        self._back_long_triggered = False
 
     def handle_event(self, event: KeyEvent) -> None:
         """Process a single KeyEvent and emit mapped virtual key events."""
+        if event.code == KEY_BACK:
+            self._handle_back(event)
+            return
+
         target = self._key_map.get(event.code)
         if target is None:
             return
@@ -76,8 +121,9 @@ class KeyMapper:
             self._track_press(combo.key)
             self._sink.syn()
         elif event.value == KEY_STATE_REPEAT:
-            self._sink.write_key(combo.key, KEY_STATE_REPEAT)
-            self._sink.syn()
+            if combo.allow_repeat:
+                self._sink.write_key(combo.key, KEY_STATE_REPEAT)
+                self._sink.syn()
         elif event.value == KEY_STATE_RELEASE:
             self._sink.write_key(combo.key, KEY_STATE_RELEASE)
             self._track_release(combo.key)
@@ -86,8 +132,20 @@ class KeyMapper:
                 self._track_release(mod)
             self._sink.syn()
 
+    def tick(self, now: float) -> None:
+        """Advance time-based state (e.g. Back button long-press threshold)."""
+        if (
+            self._back_pressed_at is not None
+            and not self._back_long_triggered
+            and (now - self._back_pressed_at) >= self._long_press_threshold
+        ):
+            self._emit_tap(CTRL_C_COMBO)
+            self._back_long_triggered = True
+
     def release_all(self) -> None:
         """Release all currently pressed virtual keys and modifiers in reverse order."""
+        self._back_pressed_at = None
+        self._back_long_triggered = False
         if not self._pressed_keys:
             return
         for code in reversed(self._pressed_keys):
@@ -102,3 +160,29 @@ class KeyMapper:
     def _track_release(self, code: int) -> None:
         if code in self._pressed_keys:
             self._pressed_keys.remove(code)
+
+    def _handle_back(self, event: KeyEvent) -> None:
+        if event.value == KEY_STATE_PRESS:
+            if self._back_pressed_at is None:
+                self._back_pressed_at = event.timestamp
+                self._back_long_triggered = False
+        elif event.value == KEY_STATE_REPEAT:
+            self.tick(event.timestamp)
+        elif event.value == KEY_STATE_RELEASE:
+            if self._back_pressed_at is None:
+                return
+            self.tick(event.timestamp)
+            if not self._back_long_triggered:
+                self._emit_tap(KeyCombo(key=KEY_ESC))
+            self._back_pressed_at = None
+            self._back_long_triggered = False
+
+    def _emit_tap(self, combo: KeyCombo) -> None:
+        for mod in combo.modifiers:
+            self._sink.write_key(mod, KEY_STATE_PRESS)
+        self._sink.write_key(combo.key, KEY_STATE_PRESS)
+        self._sink.syn()
+        self._sink.write_key(combo.key, KEY_STATE_RELEASE)
+        for mod in reversed(combo.modifiers):
+            self._sink.write_key(mod, KEY_STATE_RELEASE)
+        self._sink.syn()

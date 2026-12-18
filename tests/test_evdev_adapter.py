@@ -5,14 +5,22 @@ from unittest.mock import patch
 
 from g9n9n_remote.evdev_adapter import EvdevUInputSink
 from g9n9n_remote.keycodes import (
+    EMITTED_KEYCODES,
     EV_KEY,
+    KEY_C,
     KEY_DOWN,
     KEY_ENTER,
+    KEY_ESC,
     KEY_LEFT,
     KEY_LEFTALT,
     KEY_LEFTCTRL,
+    KEY_LEFTSHIFT,
+    KEY_PAGEDOWN,
+    KEY_PAGEUP,
     KEY_RIGHT,
     KEY_SPACE,
+    KEY_TAB,
+    KEY_U,
     KEY_UP,
 )
 
@@ -52,11 +60,19 @@ class TestEvdevUInputSink(unittest.TestCase):
             KEY_LEFT,
             KEY_RIGHT,
             KEY_ENTER,
+            KEY_ESC,
+            KEY_TAB,
+            KEY_C,
+            KEY_U,
             KEY_LEFTCTRL,
+            KEY_LEFTSHIFT,
             KEY_LEFTALT,
             KEY_SPACE,
+            KEY_PAGEUP,
+            KEY_PAGEDOWN,
         ):
             self.assertIn(expected_key, capabilities)
+        self.assertTrue(set(EMITTED_KEYCODES).issubset(capabilities))
 
 
 if __name__ == "__main__":

@@ -6,7 +6,19 @@ import shutil
 import subprocess
 import threading
 
+from g9n9n_remote.system import CommandResult, CommandRunner, SubprocessCommandRunner
+
 _LOGGER = logging.getLogger(__name__)
+
+_BUSCTL_MIC_OPEN_CMD = (
+    "busctl",
+    "--user",
+    "call",
+    "org.atvvoice.chromecast-remote",
+    "/org/atvvoice/Daemon",
+    "org.atvvoice.Daemon",
+    "MicOpen",
+)
 
 _ACTIVE_STATES = ("open", "active", "start", "recording")
 _INACTIVE_STATES = ("clos", "idle", "stop")
@@ -31,6 +43,19 @@ def parse_atvvoice_journal_line(line: str) -> bool | None:
     if "AUDIO_STOP" in line or "closing mic" in line:
         return False
     return None
+
+
+def reopen_atvvoice_mic(runner: CommandRunner | None = None) -> CommandResult:
+    """Call org.atvvoice.Daemon.MicOpen via busctl to continue voice streaming."""
+    active_runner = SubprocessCommandRunner() if runner is None else runner
+    result = active_runner.run(_BUSCTL_MIC_OPEN_CMD)
+    if not result.ok:
+        _LOGGER.warning(
+            "ATVVoice MicOpen failed (rc=%s): %s",
+            result.returncode,
+            result.stderr.strip(),
+        )
+    return result
 
 
 def watch_atvvoice_mic(

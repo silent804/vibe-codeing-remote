@@ -3,7 +3,9 @@ import unittest
 from g9n9n_remote.atvvoice_dbus import (
     parse_atvvoice_journal_line,
     parse_mic_state_changed_line,
+    reopen_atvvoice_mic,
 )
+from g9n9n_remote.system import CommandResult
 
 
 class TestAtvvoiceDbus(unittest.TestCase):
@@ -53,6 +55,31 @@ class TestAtvvoiceDbus(unittest.TestCase):
             parse_mic_state_changed_line(
                 "/org/atvvoice/Daemon: org.freedesktop.DBus.Properties.PropertiesChanged ('org.atvvoice.Daemon',)"
             )
+        )
+
+    def test_reopen_atvvoice_mic_invokes_busctl_mic_open(self) -> None:
+        recorded: list[tuple[str, ...]] = []
+
+        class FakeRunner:
+            def run(self, cmd, timeout=5.0):
+                recorded.append(tuple(cmd))
+                return CommandResult(args=tuple(cmd), returncode=0, stdout="", stderr="")
+
+        result = reopen_atvvoice_mic(FakeRunner())
+        self.assertTrue(result.ok)
+        self.assertEqual(
+            recorded,
+            [
+                (
+                    "busctl",
+                    "--user",
+                    "call",
+                    "org.atvvoice.chromecast-remote",
+                    "/org/atvvoice/Daemon",
+                    "org.atvvoice.Daemon",
+                    "MicOpen",
+                )
+            ],
         )
 
 

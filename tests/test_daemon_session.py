@@ -1,11 +1,14 @@
 import unittest
-from collections.abc import Iterable
+from collections.abc import Iterator
 
 from g9n9n_remote.daemon import run_session
 from g9n9n_remote.events import KeyEvent
 from g9n9n_remote.keycodes import (
+    KEY_BACK,
+    KEY_C,
     KEY_DOWN,
     KEY_ENTER,
+    KEY_LEFTCTRL,
     KEY_SELECT,
     KEY_STATE_PRESS,
     KEY_STATE_RELEASE,
@@ -17,7 +20,7 @@ from tests.test_key_mapper import FakeUInputSink
 class FakeInputSource:
     def __init__(
         self,
-        events: list[KeyEvent],
+        events: list[KeyEvent | None],
         raise_after: BaseException | None = None,
         ungrab_error: OSError | None = None,
     ) -> None:
@@ -36,7 +39,7 @@ class FakeInputSource:
             raise self._ungrab_error
         self.ungrabbed = True
 
-    def read_events(self) -> Iterable[KeyEvent]:
+    def read_events(self) -> Iterator[KeyEvent | None]:
         for event in self._events:
             yield event
         if self._raise_after is not None:
@@ -110,6 +113,28 @@ class TestDaemonSession(unittest.TestCase):
             [
                 (KEY_ENTER, KEY_STATE_PRESS),
                 (KEY_ENTER, KEY_STATE_RELEASE),
+            ],
+        )
+
+    def test_session_triggers_back_long_press_ctrl_c_on_idle_tick_past_half_second(
+        self,
+    ) -> None:
+        source = FakeInputSource(
+            events=[
+                KeyEvent(code=KEY_BACK, value=KEY_STATE_PRESS, timestamp=1.0),
+                None,
+                KeyEvent(code=KEY_BACK, value=KEY_STATE_RELEASE, timestamp=1.7),
+            ]
+        )
+        sink = FakeUInputSink()
+
+        run_session(source, sink, clock=lambda: 1.6)
+
+        self.assertEqual(
+            sink.events_by_syn,
+            [
+                [(KEY_LEFTCTRL, KEY_STATE_PRESS), (KEY_C, KEY_STATE_PRESS)],
+                [(KEY_C, KEY_STATE_RELEASE), (KEY_LEFTCTRL, KEY_STATE_RELEASE)],
             ],
         )
 

@@ -35,8 +35,9 @@ info "Loading uinput kernel module and enabling persistence on boot..."
 sudo modprobe uinput
 printf 'uinput\n' | sudo tee /etc/modules-load.d/uinput.conf >/dev/null
 
-if ! id -nG "$USER" | grep -qw input; then
-    warn "User '$USER' is not in the 'input' group. uaccess grants access in active desktop sessions, or run: sudo usermod -aG input $USER"
+CURRENT_USER="${USER:-$(id -un)}"
+if ! id -nG "$CURRENT_USER" | grep -qw input; then
+    warn "User '$CURRENT_USER' is not in the 'input' group. uaccess grants access in active desktop sessions, or run: sudo usermod -aG input $CURRENT_USER"
 fi
 
 mkdir -p "$LOCAL_BIN_DIR"

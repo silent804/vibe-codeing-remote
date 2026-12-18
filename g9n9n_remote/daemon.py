@@ -16,6 +16,8 @@ def run_session(
     source: InputDeviceSource,
     sink: VirtualKeyboardSink,
     mapper: KeyMapper | None = None,
+    *,
+    clock: Callable[[], float] = time.time,
 ) -> None:
     """Grab source, map incoming events to sink, and guarantee cleanup on exit."""
     active_mapper = KeyMapper(sink) if mapper is None else mapper
@@ -24,7 +26,10 @@ def run_session(
         source.grab()
         grabbed = True
         for event in source.read_events():
-            active_mapper.handle_event(event)
+            if event is None:
+                active_mapper.tick(clock())
+            else:
+                active_mapper.handle_event(event)
     finally:
         active_mapper.release_all()
         if grabbed:

@@ -1,6 +1,7 @@
 """Hardware evdev/UInput adapters with lazy evdev imports."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+import select
 
 from g9n9n_remote.discovery import InputDeviceInfo
 from g9n9n_remote.events import KeyEvent
@@ -23,14 +24,23 @@ class EvdevInputSource:
     def ungrab(self) -> None:
         self._device.ungrab()
 
-    def read_events(self) -> Iterable[KeyEvent]:
-        for event in self._device.read_loop():
-            if event.type == EV_KEY:
-                yield KeyEvent(
-                    code=event.code,
-                    value=event.value,
-                    timestamp=event.timestamp(),
-                )
+    def read_events(self) -> Iterator[KeyEvent | None]:
+        while True:
+            readable, _, _ = select.select([self._device.fd], [], [], 0.05)
+            if not readable:
+                yield None
+                continue
+            try:
+                events = self._device.read()
+            except BlockingIOError:
+                continue
+            for event in events:
+                if event.type == EV_KEY:
+                    yield KeyEvent(
+                        code=event.code,
+                        value=event.value,
+                        timestamp=event.timestamp(),
+                    )
 
     def close(self) -> None:
         self._device.close()
@@ -67,16 +77,19 @@ def list_evdev_devices() -> list[InputDeviceInfo]:
 
     devices: list[InputDeviceInfo] = []
     for path in evdev.list_devices():
-        dev = evdev.InputDevice(path)
         try:
-            devices.append(
-                InputDeviceInfo(
-                    path=path,
-                    name=dev.name or "",
-                    vendor=dev.info.vendor,
-                    product=dev.info.product,
+            dev = evdev.InputDevice(path)
+            try:
+                devices.append(
+                    InputDeviceInfo(
+                        path=path,
+                        name=dev.name or "",
+                        vendor=dev.info.vendor,
+                        product=dev.info.product,
+                    )
                 )
-            )
-        finally:
-            dev.close()
+            finally:
+                dev.close()
+        except OSError:
+            continue
     return devices

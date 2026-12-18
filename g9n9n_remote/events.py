@@ -1,6 +1,6 @@
 """Pure input/output seams and event models decoupled from evdev."""
 
-from collections.abc import Iterable
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -36,8 +36,8 @@ class InputDeviceSource(Protocol):
     def ungrab(self) -> None:
         """Release exclusive grab on the input device."""
 
-    def read_events(self) -> Iterable[KeyEvent]:
-        """Yield normalized KeyEvent instances from the device."""
+    def read_events(self) -> Iterator[KeyEvent | None]:
+        """Yield normalized KeyEvent instances from the device, or None on idle tick."""
 
     def close(self) -> None:
         """Close the input device handle."""

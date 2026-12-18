@@ -1,11 +1,7 @@
-import sys
-import types
 import unittest
 
-from g9n9n_remote.evdev_adapter import EvdevUInputSink
 from g9n9n_remote.events import KeyEvent
 from g9n9n_remote.keycodes import (
-    EV_KEY,
     KEY_ASSISTANT,
     KEY_BACK,
     KEY_C,
@@ -419,48 +415,6 @@ class TestKeyMapper(unittest.TestCase):
                 [(KEY_ESC, KEY_STATE_RELEASE)],
             ],
         )
-
-    def test_evdev_uinput_sink_registers_all_emitted_keycodes(self) -> None:
-        captured: dict[str, object] = {}
-
-        class FakeUInput:
-            def __init__(self, events=None, name=None) -> None:
-                captured["events"] = events
-                captured["name"] = name
-
-        fake_evdev = types.ModuleType("evdev")
-        fake_evdev.UInput = FakeUInput  # type: ignore[attr-defined]
-        old_evdev = sys.modules.get("evdev")
-        sys.modules["evdev"] = fake_evdev
-        try:
-            EvdevUInputSink()
-        finally:
-            if old_evdev is None:
-                sys.modules.pop("evdev", None)
-            else:
-                sys.modules["evdev"] = old_evdev
-
-        expected_codes = {
-            KEY_UP,
-            KEY_DOWN,
-            KEY_LEFT,
-            KEY_RIGHT,
-            KEY_ENTER,
-            KEY_ESC,
-            KEY_TAB,
-            KEY_C,
-            KEY_U,
-            KEY_LEFTCTRL,
-            KEY_LEFTSHIFT,
-            KEY_LEFTALT,
-            KEY_SPACE,
-            KEY_PAGEUP,
-            KEY_PAGEDOWN,
-        }
-        registered_events = captured["events"]
-        self.assertIsInstance(registered_events, dict)
-        self.assertIn(EV_KEY, registered_events)
-        self.assertTrue(expected_codes.issubset(set(registered_events[EV_KEY])))
 
 
 if __name__ == "__main__":

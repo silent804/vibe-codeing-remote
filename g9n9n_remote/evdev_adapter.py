@@ -4,7 +4,28 @@ from collections.abc import Iterable
 
 from g9n9n_remote.discovery import InputDeviceInfo
 from g9n9n_remote.events import KeyEvent
-from g9n9n_remote.keycodes import EV_KEY
+from g9n9n_remote.keycodes import (
+    EV_KEY,
+    KEY_DOWN,
+    KEY_ENTER,
+    KEY_LEFT,
+    KEY_LEFTALT,
+    KEY_LEFTCTRL,
+    KEY_RIGHT,
+    KEY_SPACE,
+    KEY_UP,
+)
+
+UINPUT_KEY_CAPABILITIES: tuple[int, ...] = (
+    KEY_UP,
+    KEY_DOWN,
+    KEY_LEFT,
+    KEY_RIGHT,
+    KEY_ENTER,
+    KEY_LEFTCTRL,
+    KEY_LEFTALT,
+    KEY_SPACE,
+)
 
 
 class EvdevInputSource:
@@ -37,10 +58,17 @@ class EvdevInputSource:
 class EvdevUInputSink:
     """Wraps evdev.UInput as a VirtualKeyboardSink."""
 
-    def __init__(self, name: str = "G9N9N Vibe Coding Remote") -> None:
+    def __init__(
+        self,
+        name: str = "G9N9N Vibe Coding Remote",
+        capabilities: Iterable[int] = UINPUT_KEY_CAPABILITIES,
+    ) -> None:
         import evdev
 
-        self._ui = evdev.UInput(name=name)
+        self._ui = evdev.UInput(
+            events={EV_KEY: list(capabilities)},
+            name=name,
+        )
 
     def write_key(self, code: int, value: int) -> None:
         self._ui.write(EV_KEY, code, value)

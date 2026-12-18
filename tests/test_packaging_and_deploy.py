@@ -45,6 +45,8 @@ class TestPackagingAndDeploy(unittest.TestCase):
         for section in ("[Unit]", "[Service]", "[Install]"):
             self.assertIn(section, atv_text)
         self.assertIn("70:4f:08:22:19:86", atv_text)
+        self.assertIn("EnvironmentFile=-%h/.config/atvvoice/env", atv_text)
+        self.assertIn("$ATVVOICE_ARGS", atv_text)
 
     def test_install_script_exists_and_is_executable(self) -> None:
         install_script = ROOT / "scripts" / "install.sh"

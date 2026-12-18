@@ -9,6 +9,7 @@ import subprocess
 import threading
 
 from g9n9n_remote.atvvoice_dbus import watch_atvvoice_mic
+from g9n9n_remote.config import load_config
 from g9n9n_remote.daemon import run_daemon
 from g9n9n_remote.evdev_adapter import (
     EvdevInputSource,
@@ -59,12 +60,13 @@ def main() -> int:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
 
-    hex_bin = find_hex_binary()
+    config = load_config()
+    hex_bin = find_hex_binary() if config.hex_mode in ("auto", "cli") else None
     if hex_bin is not None:
         _LOGGER.info("Using Hex CLI dictation control via %s", hex_bin)
         voice_handler = make_hex_voice_handler(hex_bin)
     else:
-        _LOGGER.info("Hex CLI not found; falling back to Ctrl+Alt+Space hotkey")
+        _LOGGER.info("Using %s hotkey fallback for voice control", config.hex_hotkey)
         voice_handler = None
 
     sink = EvdevUInputSink()
@@ -84,7 +86,11 @@ def main() -> int:
             open_source=EvdevInputSource,
             sink=sink,
             stop_event=stop_event,
-            mapper_factory=lambda: KeyMapper(sink, on_voice_active=voice_handler),
+            mapper_factory=lambda: KeyMapper.from_config(
+                sink,
+                config,
+                on_voice_active=voice_handler,
+            ),
         )
     except KeyboardInterrupt:
         return 0

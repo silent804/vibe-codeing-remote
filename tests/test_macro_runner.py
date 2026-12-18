@@ -1,5 +1,7 @@
 """Tests for CommandMacroRunner and Wayland clipboard paste macro execution."""
 
+import threading
+import time
 import unittest
 
 from g9n9n_remote.config import CommandMacro
@@ -150,6 +152,36 @@ class TestCommandMacroRunner(unittest.TestCase):
 
         self.assertEqual(sink.events_by_syn, [])
         self.assertEqual(recent, ["compact"])
+
+    def test_execute_serializes_concurrent_calls_without_interleaving_keystrokes(self) -> None:
+        class SlowRunner:
+            def __init__(self) -> None:
+                self.in_flight = 0
+                self.overlap_detected = False
+
+            def run(self, cmd, timeout: float | None = 5.0) -> CommandResult:
+                self.in_flight += 1
+                if self.in_flight > 1:
+                    self.overlap_detected = True
+                time.sleep(0.02)
+                self.in_flight -= 1
+                return CommandResult(args=tuple(cmd), returncode=0, stdout="", stderr="")
+
+        runner = SlowRunner()
+        sink = FakeUInputSink()
+        macro_runner = CommandMacroRunner(runner=runner, sink=sink)
+        m1 = CommandMacro(id="m1", label="M1", command="one", auto_enter=False)
+        m2 = CommandMacro(id="m2", label="M2", command="two", auto_enter=False)
+
+        t1 = threading.Thread(target=macro_runner.execute, args=(m1,))
+        t2 = threading.Thread(target=macro_runner.execute, args=(m2,))
+        t1.start()
+        t2.start()
+        t1.join()
+        t2.join()
+
+        self.assertFalse(runner.overlap_detected)
+        self.assertEqual(len(sink.events_by_syn), 4)
 
 
 if __name__ == "__main__":

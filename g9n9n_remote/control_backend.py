@@ -21,8 +21,9 @@ from g9n9n_remote.config import (
     write_atvvoice_env,
 )
 from g9n9n_remote.discovery import InputDeviceInfo, find_g9n9n_devices
-from g9n9n_remote.evdev_adapter import list_evdev_devices
+from g9n9n_remote.evdev_adapter import EvdevUInputSink, list_evdev_devices
 from g9n9n_remote.hex_vocab import sync_hex_vocabulary
+from g9n9n_remote.macro_runner import CommandMacroRunner
 from g9n9n_remote.mapper import ACTION_MAP, BUTTON_KEYCODES
 from g9n9n_remote.mic_switcher import (
     MicSwitcherError,
@@ -35,6 +36,7 @@ from g9n9n_remote.skill_discovery import (
     DiscoveredCommand,
     discover_commands,
     filter_commands,
+    serialize_command,
 )
 from g9n9n_remote.system import CommandRunner
 
@@ -58,6 +60,29 @@ def _find_atvvoice_binary() -> str | None:
     return None
 
 
+class _LazyUInputSink:
+    """Lazily open EvdevUInputSink only when keystrokes are actually emitted."""
+
+    def __init__(self) -> None:
+        self._sink: EvdevUInputSink | None = None
+
+    def _get(self) -> EvdevUInputSink:
+        if self._sink is None:
+            self._sink = EvdevUInputSink()
+        return self._sink
+
+    def write_key(self, code: int, value: int) -> None:
+        self._get().write_key(code, value)
+
+    def syn(self) -> None:
+        self._get().syn()
+
+    def close(self) -> None:
+        if self._sink is not None:
+            self._sink.close()
+            self._sink = None
+
+
 class ControlBackend:
     """Coordinates status checks, config persistence, mic switching, and systemd actions."""
 
@@ -72,6 +97,8 @@ class ControlBackend:
         atvvoice_finder: Callable[[], str | None] | None = None,
         uinput_path: str = "/dev/uinput",
         palette: PaletteController | None = None,
+        palette_state_path: Path | None = None,
+        macro_runner: CommandMacroRunner | None = None,
         skill_discoverer: Callable[[], list[DiscoveredCommand]] | None = None,
     ) -> None:
         self.runner = runner
@@ -82,6 +109,12 @@ class ControlBackend:
         self._atvvoice_finder = atvvoice_finder or _find_atvvoice_binary
         self._uinput_path = uinput_path
         self._palette = palette
+        self._palette_state_path = (
+            Path(palette_state_path)
+            if palette_state_path is not None
+            else self.config_path.parent / "palette_state.json"
+        )
+        self._macro_runner = macro_runner
         self._skill_discoverer = skill_discoverer or discover_commands
         self._config_lock = threading.Lock()
 
@@ -220,13 +253,35 @@ class ControlBackend:
             "stderr": result.stderr.strip(),
         }
 
+    def _persist_mru(self, recent_ids: list[str]) -> None:
+        with self._config_lock:
+            cfg = load_config(self.config_path)
+            cfg.recent_macro_ids = list(recent_ids)
+            save_config(cfg, self.config_path)
+
+    def _restart_remote_daemon(self) -> bool:
+        try:
+            res = self.runner.run(["systemctl", "--user", "restart", "g9n9n-remote.service"])
+            return res.ok
+        except Exception:
+            return False
+
     def _get_palette_controller(self) -> PaletteController:
         if self._palette is None:
             with self._config_lock:
                 if self._palette is None:
+                    runner = self._macro_runner
+                    if runner is None:
+                        runner = CommandMacroRunner(
+                            runner=self.runner,
+                            sink=_LazyUInputSink(),
+                        )
                     self._palette = PaletteController(
                         config=load_config(self.config_path),
+                        macro_runner=runner,
                         discovered_commands=self._skill_discoverer(),
+                        on_mru_update=self._persist_mru,
+                        state_path=self._palette_state_path,
                     )
         return self._palette
 
@@ -237,19 +292,7 @@ class ControlBackend:
         commands = self._skill_discoverer()
         matched = filter_commands(commands, query)
         return {
-            "skills": [
-                {
-                    "id": cmd.id,
-                    "label": cmd.label,
-                    "command": cmd.command,
-                    "prefix": cmd.prefix,
-                    "source": cmd.source,
-                    "description": cmd.description,
-                    "aliases": list(cmd.aliases),
-                    "auto_enter": cmd.auto_enter,
-                }
-                for cmd in matched
-            ],
+            "skills": [serialize_command(cmd) for cmd in matched],
             "query": query,
             "total": len(matched),
         }
@@ -289,10 +332,12 @@ class ControlBackend:
             if self._palette is not None:
                 self._palette.update_config(config)
 
+        restarted = self._restart_remote_daemon()
         return {
             "ok": True,
             "macro": macro.to_dict(),
             "macros": [item.to_dict() for item in config.macros],
+            "restarted": {"g9n9n-remote.service": restarted},
         }
 
     def delete_macro(self, macro_id: str) -> dict[str, Any]:
@@ -312,10 +357,12 @@ class ControlBackend:
             if self._palette is not None:
                 self._palette.update_config(config)
 
+        restarted = self._restart_remote_daemon()
         return {
             "ok": True,
             "deleted_id": target_id,
             "macros": [item.to_dict() for item in config.macros],
+            "restarted": {"g9n9n-remote.service": restarted},
         }
 
     def sync_hex_vocabulary(self) -> dict[str, Any]:
@@ -338,7 +385,9 @@ class ControlBackend:
 
     def get_palette(self) -> dict[str, Any]:
         """Return the current Quick Command Palette state snapshot."""
-        return self._get_palette_controller().snapshot()
+        palette = self._get_palette_controller()
+        palette.sync_from_disk()
+        return palette.snapshot()
 
     def palette_action(
         self,
@@ -348,6 +397,7 @@ class ControlBackend:
     ) -> dict[str, Any]:
         """Execute a Quick Command Palette navigation or confirmation action."""
         palette = self._get_palette_controller()
+        palette.sync_from_disk()
         if action == "open":
             palette.open()
             if tab is not None:

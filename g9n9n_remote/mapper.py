@@ -381,6 +381,8 @@ class KeyMapper:
 
     def tick(self, now: float) -> None:
         """Advance time-based state (e.g. Back button long-press threshold)."""
+        if self._palette is not None:
+            self._palette.sync_from_disk()
         if (
             self._back_pressed_at is not None
             and not self._back_long_triggered

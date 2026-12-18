@@ -9,7 +9,7 @@ import subprocess
 import threading
 
 from g9n9n_remote.atvvoice_dbus import reopen_atvvoice_mic, watch_atvvoice_mic
-from g9n9n_remote.config import AppConfig, load_config, save_config
+from g9n9n_remote.config import DEFAULT_CONFIG_PATH, AppConfig, load_config, save_config
 from g9n9n_remote.daemon import run_daemon
 from g9n9n_remote.evdev_adapter import (
     EvdevInputSource,
@@ -107,7 +107,8 @@ def main() -> int:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
 
-    config = load_config()
+    config_path = DEFAULT_CONFIG_PATH
+    config = load_config(config_path)
     runner = SubprocessCommandRunner()
     hex_bin = find_hex_binary() if config.hex_mode in ("auto", "cli") else None
     voice_controller: VoiceController | None = None
@@ -138,7 +139,11 @@ def main() -> int:
         on_mru_update=_persist_mru,
     )
     macro_handler = make_macro_handler(config, macro_runner)
-    palette = PaletteController(config=config, macro_runner=macro_runner)
+    palette = PaletteController(
+        config=config,
+        macro_runner=macro_runner,
+        state_path=config_path.parent / "palette_state.json",
+    )
     stop_event = threading.Event()
     dbus_thread: threading.Thread | None = None
     if voice_controller is not None:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import threading
 
 from g9n9n_remote.config import CommandMacro
 from g9n9n_remote.events import VirtualKeyboardSink
@@ -55,26 +56,28 @@ class CommandMacroRunner:
         self.recent_macro_ids = recent_macro_ids if recent_macro_ids is not None else []
         self._max_recent = max_recent
         self._on_mru_update = on_mru_update
+        self._lock = threading.Lock()
 
     def execute(self, macro: CommandMacro) -> None:
         """Copy the formatted macro command to Wayland clipboard, paste it, and update MRU."""
-        text = format_macro_text(macro)
-        result = self._runner.run(["wl-copy", "--", text])
-        if not result.ok:
-            detail = result.stderr.strip() or f"exit status {result.returncode}"
-            raise RuntimeError(f"wl-copy failed: {detail}")
+        with self._lock:
+            text = format_macro_text(macro)
+            result = self._runner.run(["wl-copy", "--", text])
+            if not result.ok:
+                detail = result.stderr.strip() or f"exit status {result.returncode}"
+                raise RuntimeError(f"wl-copy failed: {detail}")
 
-        self._emit_paste()
-        if macro.auto_enter:
-            self._emit_enter()
+            self._emit_paste()
+            if macro.auto_enter:
+                self._emit_enter()
 
-        record_recent_macro(
-            self.recent_macro_ids,
-            macro.id,
-            max_items=self._max_recent,
-        )
-        if self._on_mru_update is not None:
-            self._on_mru_update(list(self.recent_macro_ids))
+            record_recent_macro(
+                self.recent_macro_ids,
+                macro.id,
+                max_items=self._max_recent,
+            )
+            if self._on_mru_update is not None:
+                self._on_mru_update(list(self.recent_macro_ids))
 
     def _emit_paste(self) -> None:
         self._sink.write_key(KEY_LEFTCTRL, KEY_STATE_PRESS)

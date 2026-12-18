@@ -6,6 +6,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 import re
+from typing import Any
 
 _SEP_RE = re.compile(r"[\s\-_/:$]+")
 _PUNCT_TO_SPACE_RE = re.compile(r"[\-_/:$]+")
@@ -24,6 +25,27 @@ class DiscoveredCommand:
     description: str = ""
     aliases: tuple[str, ...] = ()
     auto_enter: bool = True
+
+
+def serialize_command(
+    cmd: DiscoveredCommand,
+    *,
+    pinned: bool | None = None,
+) -> dict[str, Any]:
+    """Serialize a DiscoveredCommand to a JSON-compatible dictionary."""
+    data: dict[str, Any] = {
+        "id": cmd.id,
+        "label": cmd.label,
+        "command": cmd.command,
+        "prefix": cmd.prefix,
+        "source": cmd.source,
+        "description": cmd.description,
+        "aliases": list(cmd.aliases),
+        "auto_enter": cmd.auto_enter,
+    }
+    if pinned is not None:
+        data["pinned"] = pinned
+    return data
 
 
 BUILTIN_COMMANDS: tuple[DiscoveredCommand, ...] = (

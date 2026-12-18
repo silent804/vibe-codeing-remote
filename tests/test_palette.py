@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import tempfile
+import time
 import unittest
 
 from g9n9n_remote.config import AppConfig, CommandMacro, load_config
@@ -405,6 +406,70 @@ class TestControlBackendPalette(unittest.TestCase):
 
             with self.assertRaises(ValueError):
                 backend.palette_action("invalid_action")
+
+
+class TestPaletteResilienceAndSync(unittest.TestCase):
+    def test_confirm_catches_macro_runner_error_closes_and_notifies(self) -> None:
+        config = _sample_config()
+        runner = FakeCommandRunner(returncode=1)
+        sink = RecordingSink()
+        macro_runner = CommandMacroRunner(
+            runner=runner,
+            sink=sink,
+            recent_macro_ids=config.recent_macro_ids,
+        )
+        notified: list[dict[str, object]] = []
+        palette = PaletteController(
+            config=config,
+            macro_runner=macro_runner,
+            discovered_commands=_sample_discovered(),
+            on_state_change=notified.append,
+        )
+        mapper = KeyMapper.from_config(sink, config, palette=palette)
+
+        mapper.handle_event(KeyEvent(code=KEY_HOME, value=KEY_STATE_PRESS, timestamp=1.0))
+        mapper.handle_event(KeyEvent(code=KEY_HOME, value=KEY_STATE_RELEASE, timestamp=1.1))
+        self.assertTrue(palette.is_open)
+
+        # Pressing SELECT calls palette.confirm() -> wl-copy fails -> must NOT crash
+        mapper.handle_event(KeyEvent(code=KEY_SELECT, value=KEY_STATE_PRESS, timestamp=1.2))
+        mapper.handle_event(KeyEvent(code=KEY_SELECT, value=KEY_STATE_RELEASE, timestamp=1.3))
+
+        self.assertFalse(palette.is_open)
+        self.assertFalse(notified[-1]["is_open"])
+
+    def test_state_path_syncs_across_controllers_and_keymapper_tick(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            state_path = Path(tmp) / "palette_state.json"
+            daemon_palette = PaletteController(
+                config=_sample_config(),
+                discovered_commands=_sample_discovered(),
+                state_path=state_path,
+            )
+            web_palette = PaletteController(
+                config=_sample_config(),
+                discovered_commands=_sample_discovered(),
+                state_path=state_path,
+            )
+            mapper = KeyMapper.from_config(RecordingSink(), _sample_config(), palette=daemon_palette)
+
+            # Web UI opens palette and switches to 'all' tab with query
+            web_palette.open()
+            web_palette.set_tab("all")
+            web_palette.set_query("tdd")
+            self.assertTrue(state_path.exists())
+
+            # Daemon KeyMapper.tick() syncs from disk
+            mapper.tick(1.0)
+            self.assertTrue(daemon_palette.is_open)
+            self.assertEqual(daemon_palette.active_tab, "all")
+            self.assertEqual(daemon_palette.query, "tdd")
+
+            # Ensure mtime advances before daemon writes
+            time.sleep(0.01)
+            daemon_palette.close()
+            self.assertTrue(web_palette.sync_from_disk())
+            self.assertFalse(web_palette.is_open)
 
 
 if __name__ == "__main__":

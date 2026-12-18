@@ -3,6 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
 import threading
 from typing import Any
 
@@ -12,6 +17,7 @@ from g9n9n_remote.skill_discovery import (
     DiscoveredCommand,
     discover_commands,
     filter_commands,
+    serialize_command,
 )
 
 PALETTE_TABS: tuple[str, ...] = ("pinned", "recent", "all")
@@ -43,20 +49,6 @@ def _discovered_to_macro(cmd: DiscoveredCommand, *, pinned: bool = False) -> Com
     )
 
 
-def _serialize_item(cmd: DiscoveredCommand, *, pinned: bool) -> dict[str, Any]:
-    return {
-        "id": cmd.id,
-        "label": cmd.label,
-        "command": cmd.command,
-        "prefix": cmd.prefix,
-        "source": cmd.source,
-        "description": cmd.description,
-        "aliases": list(cmd.aliases),
-        "auto_enter": cmd.auto_enter,
-        "pinned": pinned,
-    }
-
-
 class PaletteController:
     """Thread-safe state machine for the 3-tab Quick Command Palette."""
 
@@ -69,6 +61,7 @@ class PaletteController:
         on_execute: Callable[[CommandMacro], None] | None = None,
         on_mru_update: Callable[[list[str]], None] | None = None,
         on_state_change: Callable[[dict[str, Any]], None] | None = None,
+        state_path: Path | None = None,
     ) -> None:
         self._lock = threading.RLock()
         self._config = config
@@ -81,6 +74,8 @@ class PaletteController:
         self._on_execute = on_execute
         self._on_mru_update = on_mru_update
         self._on_state_change = on_state_change
+        self._state_path = Path(state_path) if state_path is not None else None
+        self._last_state_mtime_ns: int | None = None
 
         self._is_open = False
         self._active_tab = "pinned"
@@ -139,6 +134,7 @@ class PaletteController:
             self._selected_index = 0
             self._query = ""
             snap = self._snapshot_locked()
+            self._write_state_locked(snap)
         self._notify_state_change(snap)
 
     def close(self) -> None:
@@ -148,6 +144,7 @@ class PaletteController:
             self._selected_index = 0
             self._query = ""
             snap = self._snapshot_locked()
+            self._write_state_locked(snap)
         self._notify_state_change(snap)
 
     def toggle(self) -> bool:
@@ -164,6 +161,7 @@ class PaletteController:
                 self._query = ""
             is_open = self._is_open
             snap = self._snapshot_locked()
+            self._write_state_locked(snap)
         self._notify_state_change(snap)
         return is_open
 
@@ -175,6 +173,7 @@ class PaletteController:
             self._selected_index = 0
             active = self._active_tab
             snap = self._snapshot_locked()
+            self._write_state_locked(snap)
         self._notify_state_change(snap)
         return active
 
@@ -186,6 +185,7 @@ class PaletteController:
             self._selected_index = 0
             active = self._active_tab
             snap = self._snapshot_locked()
+            self._write_state_locked(snap)
         self._notify_state_change(snap)
         return active
 
@@ -198,6 +198,7 @@ class PaletteController:
             self._active_tab = tab
             self._selected_index = 0
             snap = self._snapshot_locked()
+            self._write_state_locked(snap)
         self._notify_state_change(snap)
         return tab
 
@@ -211,6 +212,7 @@ class PaletteController:
                 self._selected_index = (self._selected_index - 1) % len(items)
             selected = self._selected_index
             snap = self._snapshot_locked()
+            self._write_state_locked(snap)
         self._notify_state_change(snap)
         return selected
 
@@ -224,6 +226,7 @@ class PaletteController:
                 self._selected_index = (self._selected_index + 1) % len(items)
             selected = self._selected_index
             snap = self._snapshot_locked()
+            self._write_state_locked(snap)
         self._notify_state_change(snap)
         return selected
 
@@ -236,6 +239,7 @@ class PaletteController:
             self._selected_index = 0
             self._clamp_selection_locked()
             snap = self._snapshot_locked()
+            self._write_state_locked(snap)
         self._notify_state_change(snap)
 
     def confirm(self) -> CommandMacro | None:
@@ -253,23 +257,74 @@ class PaletteController:
             runner = self._macro_runner
             on_execute = self._on_execute
             on_mru_update = self._on_mru_update
-            config = self._config
             snap = self._snapshot_locked()
+            self._write_state_locked(snap)
 
+        executed_ok = False
         if runner is not None:
-            runner.execute(target_macro)
-            if runner.recent_macro_ids is not config.recent_macro_ids:
-                config.recent_macro_ids[:] = list(runner.recent_macro_ids)
-        else:
-            if on_execute is not None:
+            try:
+                runner.execute(target_macro)
+                executed_ok = True
+            except Exception as exc:
+                print(f"Palette macro execution failed: {exc}", file=sys.stderr)
+        elif on_execute is not None:
+            try:
                 on_execute(target_macro)
-            record_recent_macro(config.recent_macro_ids, target_macro.id)
+                executed_ok = True
+            except Exception as exc:
+                print(f"Palette macro execution failed: {exc}", file=sys.stderr)
+        else:
+            executed_ok = True
 
-        if on_mru_update is not None:
-            on_mru_update(list(config.recent_macro_ids))
+        recent_snapshot: list[str] | None = None
+        if executed_ok:
+            with self._lock:
+                if runner is not None and runner.recent_macro_ids is not self._config.recent_macro_ids:
+                    self._config.recent_macro_ids[:] = list(runner.recent_macro_ids)
+                elif runner is None:
+                    record_recent_macro(self._config.recent_macro_ids, target_macro.id)
+                if on_mru_update is not None:
+                    recent_snapshot = list(self._config.recent_macro_ids)
+
+            if on_mru_update is not None and recent_snapshot is not None:
+                on_mru_update(recent_snapshot)
 
         self._notify_state_change(snap)
         return target_macro
+
+    def sync_from_disk(self) -> bool:
+        """Reload palette state from state_path if modified since last seen."""
+        if self._state_path is None:
+            return False
+        with self._lock:
+            try:
+                mtime_ns = self._state_path.stat().st_mtime_ns
+            except OSError:
+                return False
+            if self._last_state_mtime_ns is not None and mtime_ns <= self._last_state_mtime_ns:
+                return False
+            try:
+                data = json.loads(self._state_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                return False
+            if not isinstance(data, dict):
+                return False
+
+            is_open = data.get("is_open")
+            active_tab = data.get("active_tab")
+            selected_index = data.get("selected_index")
+            query = data.get("query")
+            if isinstance(is_open, bool):
+                self._is_open = is_open
+            if isinstance(active_tab, str) and active_tab in PALETTE_TABS:
+                self._active_tab = active_tab
+            if isinstance(selected_index, int) and not isinstance(selected_index, bool):
+                self._selected_index = selected_index
+            if isinstance(query, str):
+                self._query = query
+            self._clamp_selection_locked()
+            self._last_state_mtime_ns = mtime_ns
+            return True
 
     def snapshot(self) -> dict[str, Any]:
         """Return a JSON-serializable snapshot of palette state and active tab items."""
@@ -334,7 +389,7 @@ class PaletteController:
     def _snapshot_locked(self) -> dict[str, Any]:
         items = self._items_for_tab_locked(self._active_tab)
         serialized = [
-            _serialize_item(cmd, pinned=bool(macro.pinned) if macro is not None else False)
+            serialize_command(cmd, pinned=bool(macro.pinned) if macro is not None else False)
             for cmd, macro in items
         ]
         selected_index = (
@@ -348,6 +403,34 @@ class PaletteController:
             "query": self._query,
             "items": serialized,
         }
+
+    def _write_state_locked(self, snap: dict[str, Any]) -> None:
+        if self._state_path is None:
+            return
+        tmp_path: str | None = None
+        try:
+            self._state_path.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=self._state_path.parent,
+                prefix=f".{self._state_path.name}.",
+                suffix=".tmp",
+                delete=False,
+            ) as tmp_file:
+                tmp_path = tmp_file.name
+                json.dump(snap, tmp_file, indent=2)
+                tmp_file.write("\n")
+                tmp_file.flush()
+            os.replace(tmp_path, self._state_path)
+            tmp_path = None
+            self._last_state_mtime_ns = self._state_path.stat().st_mtime_ns
+        except OSError:
+            if tmp_path is not None:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
 
     def _notify_state_change(self, snap: dict[str, Any]) -> None:
         if self._on_state_change is not None:

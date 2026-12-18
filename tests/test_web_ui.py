@@ -14,6 +14,7 @@ from urllib.request import Request, urlopen
 from g9n9n_remote.config import AppConfig, CommandMacro, load_config
 from g9n9n_remote.control_backend import ControlBackend
 from g9n9n_remote.discovery import InputDeviceInfo
+from g9n9n_remote.macro_runner import CommandMacroRunner
 from g9n9n_remote.mapper import ACTION_MAP, BUTTON_KEYCODES
 from g9n9n_remote.palette import PaletteController
 from g9n9n_remote.skill_discovery import DiscoveredCommand
@@ -874,6 +875,74 @@ class TestWebUIHttpApi(unittest.TestCase):
             self.assertEqual(data["skipped"], ["usage"])
             self.assertEqual(sorted(data["added"]), ["clear", "compact"])
             self.assertEqual(data["errors"], [])
+
+    def test_palette_action_confirm_persists_mru_to_config_and_syncs_state_path(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            runner = FakeCommandRunner()
+            sink_events: list[tuple[int, int]] = []
+
+            class DummySink:
+                def write_key(self, code: int, value: int) -> None:
+                    sink_events.append((code, value))
+
+                def syn(self) -> None:
+                    pass
+
+            macro_runner = CommandMacroRunner(runner=runner, sink=DummySink())
+            config_path = tmp_dir / "config.json"
+            env_path = tmp_dir / "atvvoice" / "env"
+            state_path = tmp_dir / "palette_state.json"
+
+            backend = ControlBackend(
+                runner=runner,
+                config_path=config_path,
+                env_path=env_path,
+                macro_runner=macro_runner,
+                palette_state_path=state_path,
+                skill_discoverer=lambda: [],
+            )
+
+            # Daemon-side controller writes state to disk
+            daemon_palette = PaletteController(
+                config=load_config(config_path),
+                discovered_commands=[],
+                state_path=state_path,
+            )
+            daemon_palette.open()
+
+            # Backend sees daemon's open state via get_palette()
+            snap = backend.get_palette()
+            self.assertTrue(snap["is_open"])
+
+            # Confirm item 0 ('usage') from Web UI backend -> persists MRU to config.json
+            after = backend.palette_action("confirm")
+            self.assertFalse(after["is_open"])
+            self.assertEqual(load_config(config_path).recent_macro_ids[0], "usage")
+            self.assertIn(("wl-copy", "--", "/usage"), runner.calls)
+
+    def test_upsert_and_delete_macro_restart_remote_daemon(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            backend, runner, _, _ = _make_backend(Path(tmp))
+            backend.upsert_macro(
+                {
+                    "id": "review",
+                    "label": "/review",
+                    "command": "review",
+                    "prefix": "/",
+                }
+            )
+            self.assertIn(
+                ("systemctl", "--user", "restart", "g9n9n-remote.service"),
+                runner.calls,
+            )
+
+            runner.calls.clear()
+            backend.delete_macro("review")
+            self.assertIn(
+                ("systemctl", "--user", "restart", "g9n9n-remote.service"),
+                runner.calls,
+            )
 
 
 if __name__ == "__main__":

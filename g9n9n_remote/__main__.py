@@ -139,10 +139,45 @@ def main() -> int:
         on_mru_update=_persist_mru,
     )
     macro_handler = make_macro_handler(config, macro_runner)
+    def _notify_palette_osd(snapshot: dict[str, object]) -> None:
+        if not snapshot.get("is_open"):
+            return
+        tab = str(snapshot.get("active_tab", "pinned")).upper()
+        items = snapshot.get("items", [])
+        idx = int(snapshot.get("selected_index", 0) or 0)
+        if isinstance(items, list) and items:
+            lines = []
+            start = max(0, idx - 1)
+            for pos, item in enumerate(items[start : start + 4], start=start):
+                if isinstance(item, dict):
+                    prefix = item.get("prefix", "")
+                    cmd = item.get("command", "")
+                    marker = "▶ " if pos == idx else "   "
+                    lines.append(f"{marker}{prefix}{cmd}")
+            body = "\n".join(lines)
+        else:
+            body = "(empty)"
+        try:
+            runner.run(
+                [
+                    "notify-send",
+                    "-t",
+                    "2500",
+                    "-h",
+                    "string:x-canonical-private-synchronous:g9n9n-palette",
+                    f"Command Palette [{tab}]",
+                    body,
+                ],
+                timeout=1.0,
+            )
+        except Exception:
+            pass
+
     palette = PaletteController(
         config=config,
         macro_runner=macro_runner,
         state_path=config_path.parent / "palette_state.json",
+        on_state_change=_notify_palette_osd,
     )
     stop_event = threading.Event()
     dbus_thread: threading.Thread | None = None

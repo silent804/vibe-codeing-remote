@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+import os
 import subprocess
 from typing import Protocol
 
@@ -35,10 +36,16 @@ class SubprocessCommandRunner:
 
     def run(self, cmd: Sequence[str], timeout: float | None = 5.0) -> CommandResult:
         args = tuple(cmd)
+        # wl-copy forks a background clipboard holder inheriting stdout/stderr pipes;
+        # capturing its output causes subprocess.run to hang until timeout.
+        detach_stdio = bool(args) and os.path.basename(args[0]) == "wl-copy"
         try:
             proc = subprocess.run(
                 list(args),
-                capture_output=True,
+                stdin=subprocess.DEVNULL if detach_stdio else None,
+                stdout=subprocess.DEVNULL if detach_stdio else None,
+                stderr=subprocess.DEVNULL if detach_stdio else None,
+                capture_output=not detach_stdio,
                 text=True,
                 timeout=timeout,
                 check=False,
@@ -46,8 +53,8 @@ class SubprocessCommandRunner:
             return CommandResult(
                 args=args,
                 returncode=proc.returncode,
-                stdout=proc.stdout,
-                stderr=proc.stderr,
+                stdout=proc.stdout or "",
+                stderr=proc.stderr or "",
             )
         except subprocess.TimeoutExpired as exc:
             stdout = exc.stdout if isinstance(exc.stdout, str) else ""

@@ -1,6 +1,16 @@
 # G9N9N Vibe Coding Remote (`g9n9n-remote`)
 
-Use a **Chromecast Voice Remote (G9N9N)** (`18d1:9450`) as a one-handed Linux controller, push-to-talk voice input device, and Quick Command Palette launcher for **Vibe Coding** with terminal AI tools (`claude`, `codex`, `opencode`, `agy`) on `ubuntu:GNOME` + Wayland + PipeWire.
+> **Hands off the keyboard. Vibe Code from anywhere in the room — with a Chromecast Voice Remote.**
+
+Turn a **$20 Google Chromecast Voice Remote (G9N9N)** (`18d1:9450`) into a one-handed Linux AI coding controller, push-to-talk voice mic, and **Quick Command Palette** for **Claude Code**, **Codex CLI**, **OpenCode**, and **Antigravity** on `ubuntu:GNOME` + Wayland + PipeWire.
+
+### Why Vibe Coding with G9N9N?
+
+- **Speak Prompts Naturally**: Push-to-talk offline dictation powered by **ATVVoice** + **Hex** (`Hold-to-Talk` or `Toggle` with `Auto-Reopen`).
+- **One-Tap AI Macros & Quick Command Palette**: Fire `/usage` or `/compact` in one press, or open a non-focus-stealing floating **Quick Command Palette** (`Pinned` / `Recent` / `All`) above your terminal.
+- **Voice-Search Any Skill**: Press **Voice** while the Palette is open to fuzzy-search dozens of installed skills via `hex dictation stop --print` — never mistype a kebab-case slash or `$` command again.
+- **Hex Vocabulary Sync & Global Prefix**: Auto-discovers your local AI CLI skills (including symlinks), syncs `"sounds like"` aliases to Hex, and switches globally between `/` and `$` syntax.
+- **Control Center + Ubuntu Tray**: Manage bindings, dual-list Pinned skills, and mic switching (`Chromecast Remote` ↔ PC mic) from the Ubuntu top-bar icon or `http://127.0.0.1:8765`.
 
 ---
 

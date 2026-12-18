@@ -15,12 +15,14 @@ from g9n9n_remote.config import (
     DEFAULT_ATVVOICE_ENV_PATH,
     DEFAULT_CONFIG_PATH,
     AppConfig,
+    CommandMacro,
     load_config,
     save_config,
     write_atvvoice_env,
 )
 from g9n9n_remote.discovery import InputDeviceInfo, find_g9n9n_devices
 from g9n9n_remote.evdev_adapter import list_evdev_devices
+from g9n9n_remote.hex_vocab import sync_hex_vocabulary
 from g9n9n_remote.mapper import ACTION_MAP, BUTTON_KEYCODES
 from g9n9n_remote.mic_switcher import (
     MicSwitcherError,
@@ -29,6 +31,11 @@ from g9n9n_remote.mic_switcher import (
     toggle_microphone,
 )
 from g9n9n_remote.palette import PaletteController
+from g9n9n_remote.skill_discovery import (
+    DiscoveredCommand,
+    discover_commands,
+    filter_commands,
+)
 from g9n9n_remote.system import CommandRunner
 
 MANAGED_SERVICES: tuple[str, ...] = ("atvvoice.service", "g9n9n-remote.service")
@@ -65,6 +72,7 @@ class ControlBackend:
         atvvoice_finder: Callable[[], str | None] | None = None,
         uinput_path: str = "/dev/uinput",
         palette: PaletteController | None = None,
+        skill_discoverer: Callable[[], list[DiscoveredCommand]] | None = None,
     ) -> None:
         self.runner = runner
         self.config_path = Path(config_path)
@@ -74,6 +82,7 @@ class ControlBackend:
         self._atvvoice_finder = atvvoice_finder or _find_atvvoice_binary
         self._uinput_path = uinput_path
         self._palette = palette
+        self._skill_discoverer = skill_discoverer or discover_commands
         self._config_lock = threading.Lock()
 
     def get_status(self) -> dict[str, Any]:
@@ -119,7 +128,16 @@ class ControlBackend:
         """Load AppConfig and include available button and action choices for the UI."""
         config = load_config(self.config_path)
         data = asdict(config)
-        data["available_actions"] = sorted([*ACTION_MAP.keys(), "switch_mic", "none"])
+        macro_actions = [f"macro:{macro.id}" for macro in config.macros]
+        data["available_actions"] = sorted(
+            {
+                *ACTION_MAP.keys(),
+                "switch_mic",
+                "none",
+                "open_palette",
+                *macro_actions,
+            }
+        )
         data["available_buttons"] = sorted([*BUTTON_KEYCODES.keys(), "back"])
         return data
 
@@ -206,18 +224,134 @@ class ControlBackend:
         if self._palette is None:
             with self._config_lock:
                 if self._palette is None:
-                    self._palette = PaletteController(config=load_config(self.config_path))
+                    self._palette = PaletteController(
+                        config=load_config(self.config_path),
+                        discovered_commands=self._skill_discoverer(),
+                    )
         return self._palette
+
+    def list_skills(self, query: str = "") -> dict[str, Any]:
+        """Discover local AI CLI skills and built-in commands, optionally filtered by query."""
+        if not isinstance(query, str):
+            raise TypeError(f"query must be a str, got {type(query).__name__}")
+        commands = self._skill_discoverer()
+        matched = filter_commands(commands, query)
+        return {
+            "skills": [
+                {
+                    "id": cmd.id,
+                    "label": cmd.label,
+                    "command": cmd.command,
+                    "prefix": cmd.prefix,
+                    "source": cmd.source,
+                    "description": cmd.description,
+                    "aliases": list(cmd.aliases),
+                    "auto_enter": cmd.auto_enter,
+                }
+                for cmd in matched
+            ],
+            "query": query,
+            "total": len(matched),
+        }
+
+    def get_macros(self) -> dict[str, Any]:
+        """Return configured CommandMacros and MRU macro IDs."""
+        config = load_config(self.config_path)
+        return {
+            "macros": [macro.to_dict() for macro in config.macros],
+            "recent_macro_ids": list(config.recent_macro_ids),
+        }
+
+    def upsert_macro(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Create or update a CommandMacro, persist config.json, and sync PaletteController."""
+        if not isinstance(payload, dict):
+            raise TypeError(f"payload must be a dict, got {type(payload).__name__}")
+        raw_id = payload.get("id")
+        if not isinstance(raw_id, str) or not raw_id.strip():
+            raise ValueError("macro id must be a non-empty string")
+        target_id = raw_id.strip()
+
+        with self._config_lock:
+            config = load_config(self.config_path)
+            existing_idx = next(
+                (idx for idx, item in enumerate(config.macros) if item.id == target_id),
+                None,
+            )
+            if existing_idx is not None:
+                merged_payload = {**config.macros[existing_idx].to_dict(), **payload}
+                macro = CommandMacro.from_dict(merged_payload)
+                config.macros[existing_idx] = macro
+            else:
+                macro = CommandMacro.from_dict(payload)
+                config.macros.append(macro)
+
+            save_config(config, self.config_path)
+            if self._palette is not None:
+                self._palette.update_config(config)
+
+        return {
+            "ok": True,
+            "macro": macro.to_dict(),
+            "macros": [item.to_dict() for item in config.macros],
+        }
+
+    def delete_macro(self, macro_id: str) -> dict[str, Any]:
+        """Delete a CommandMacro by ID, persist config.json, and sync PaletteController."""
+        if not isinstance(macro_id, str) or not macro_id.strip():
+            raise ValueError("macro_id must be a non-empty string")
+        target_id = macro_id.strip()
+
+        with self._config_lock:
+            config = load_config(self.config_path)
+            remaining = [item for item in config.macros if item.id != target_id]
+            if len(remaining) == len(config.macros):
+                raise ValueError(f"Macro not found: {target_id!r}")
+            config.macros = remaining
+            config.recent_macro_ids = [mid for mid in config.recent_macro_ids if mid != target_id]
+            save_config(config, self.config_path)
+            if self._palette is not None:
+                self._palette.update_config(config)
+
+        return {
+            "ok": True,
+            "deleted_id": target_id,
+            "macros": [item.to_dict() for item in config.macros],
+        }
+
+    def sync_hex_vocabulary(self) -> dict[str, Any]:
+        """Sync pinned/custom macros and voice aliases to Hex vocabulary."""
+        config = load_config(self.config_path)
+        hex_bin = self._hex_finder() or "hex"
+        result = sync_hex_vocabulary(
+            config.macros,
+            runner=self.runner,
+            hex_bin=hex_bin,
+        )
+        return {
+            "ok": len(result.errors) == 0,
+            "added": list(result.added),
+            "skipped": list(result.skipped),
+            "errors": list(result.errors),
+            "total_candidates": result.total_candidates,
+            "hex_bin": hex_bin,
+        }
 
     def get_palette(self) -> dict[str, Any]:
         """Return the current Quick Command Palette state snapshot."""
         return self._get_palette_controller().snapshot()
 
-    def palette_action(self, action: str, query: str | None = None) -> dict[str, Any]:
+    def palette_action(
+        self,
+        action: str,
+        query: str | None = None,
+        tab: str | None = None,
+    ) -> dict[str, Any]:
         """Execute a Quick Command Palette navigation or confirmation action."""
         palette = self._get_palette_controller()
         if action == "open":
             palette.open()
+            if tab is not None:
+                palette.set_tab(tab)
         elif action == "close":
             palette.close()
         elif action == "toggle":
@@ -226,6 +360,10 @@ class ControlBackend:
             palette.next_tab()
         elif action == "prev_tab":
             palette.prev_tab()
+        elif action == "set_tab":
+            if not isinstance(tab, str) or not tab.strip():
+                raise ValueError("Missing or invalid 'tab' field")
+            palette.set_tab(tab.strip())
         elif action == "move_up":
             palette.move_up()
         elif action == "move_down":

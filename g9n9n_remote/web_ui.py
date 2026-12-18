@@ -26,6 +26,11 @@ _KNOWN_PATHS = frozenset(
         "/api/mic/switch",
         "/api/service/restart",
         "/api/logs",
+        "/api/skills",
+        "/api/macros",
+        "/api/palette",
+        "/api/palette/action",
+        "/api/hex/vocabulary/sync",
     }
 )
 
@@ -140,6 +145,97 @@ _HTML_PAGE = """<!DOCTYPE html>
       color: var(--text);
     }
     button.secondary:hover { background: #475569; }
+    button.danger {
+      background: #7f1d1d;
+      color: #fecaca;
+    }
+    button.danger:hover { background: #991b1b; }
+    .split-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+      gap: 1rem;
+    }
+    .macro-row, .skill-row {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.65rem 0.75rem;
+      background: #0f172a;
+      margin-bottom: 0.6rem;
+    }
+    .macro-row-head, .skill-row-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+      margin-bottom: 0.45rem;
+    }
+    .macro-fields {
+      display: grid;
+      grid-template-columns: 90px 1fr 1fr;
+      gap: 0.45rem;
+      align-items: center;
+    }
+    .macro-fields input, .macro-fields select {
+      margin-bottom: 0;
+    }
+    .pill {
+      display: inline-block;
+      padding: 0.15rem 0.5rem;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .palette-overlay {
+      position: fixed;
+      top: 4.25rem;
+      right: 1.25rem;
+      width: min(440px, calc(100vw - 2rem));
+      background: #111c33;
+      border: 1px solid var(--accent);
+      border-radius: 12px;
+      padding: 0.9rem;
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
+      z-index: 40;
+      display: none;
+    }
+    .palette-overlay.open { display: block; }
+    .palette-tabs {
+      display: flex;
+      gap: 0.4rem;
+      margin-bottom: 0.6rem;
+    }
+    .palette-tab {
+      flex: 1;
+      background: #1e293b;
+      color: var(--muted);
+      border: 1px solid var(--border);
+    }
+    .palette-tab.active {
+      background: var(--accent);
+      color: #082f49;
+      border-color: var(--accent);
+    }
+    .palette-items {
+      max-height: 260px;
+      overflow-y: auto;
+      margin: 0.5rem 0;
+    }
+    .palette-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      padding: 0.45rem 0.6rem;
+      border-radius: 6px;
+      border: 1px solid transparent;
+      cursor: pointer;
+    }
+    .palette-item.selected {
+      background: #1e293b;
+      border-color: var(--accent);
+    }
     .source-item {
       display: flex;
       align-items: center;
@@ -191,7 +287,10 @@ _HTML_PAGE = """<!DOCTYPE html>
 <body>
   <header>
     <h1>G9N9N Control Center</h1>
-    <div class="badges" id="statusBadges"></div>
+    <div class="toolbar" style="margin:0;">
+      <div class="badges" id="statusBadges"></div>
+      <button type="button" class="secondary" id="togglePaletteBtn">Command Palette</button>
+    </div>
   </header>
 
   <main>
@@ -260,6 +359,56 @@ _HTML_PAGE = """<!DOCTYPE html>
     </section>
 
     <section class="card wide">
+      <h2>
+        Command Macros &amp; Skill Discovery
+        <div class="toolbar" style="margin:0;">
+          <button type="button" id="syncHexVocabBtn">Sync to Hex Vocabulary</button>
+        </div>
+      </h2>
+      <div id="hexSyncStatus" style="font-size:0.85rem;color:var(--muted);margin-bottom:0.8rem;">
+        Sync pinned and custom command terms + voice aliases to Hex vocabulary.
+      </div>
+      <div class="split-grid">
+        <div>
+          <h3 style="margin:0 0 0.6rem;font-size:0.95rem;">Configured Macros</h3>
+          <div id="macrosList">Loading macros...</div>
+          <div class="macro-row">
+            <div class="macro-row-head">
+              <strong>Add Custom Macro</strong>
+              <button type="button" id="addCustomMacroBtn">Add Macro</button>
+            </div>
+            <div class="macro-fields">
+              <select id="newMacroPrefix">
+                <option value="/">/</option>
+                <option value="$">$</option>
+                <option value="">(none)</option>
+              </select>
+              <input id="newMacroLabel" type="text" placeholder="Label (e.g. Usage)" />
+              <input id="newMacroCommand" type="text" placeholder="Command (e.g. usage)" />
+            </div>
+            <div class="toolbar" style="margin:0.5rem 0 0;">
+              <input id="newMacroAliases" type="text" placeholder="Voice aliases (comma-separated)" style="flex:1;margin:0;" />
+              <label style="margin:0;display:flex;align-items:center;gap:0.3rem;color:var(--text);">
+                <input id="newMacroAutoEnter" type="checkbox" checked /> Enter
+              </label>
+              <label style="margin:0;display:flex;align-items:center;gap:0.3rem;color:var(--text);">
+                <input id="newMacroPinned" type="checkbox" checked /> Pinned
+              </label>
+            </div>
+          </div>
+        </div>
+        <div>
+          <h3 style="margin:0 0 0.6rem;font-size:0.95rem;">Skill Discovery</h3>
+          <div class="toolbar">
+            <input id="skillSearchInput" type="text" placeholder="Filter skills (e.g. tdd, grill me, usage)..." style="flex:1;margin:0;" />
+            <button type="button" class="secondary" id="searchSkillsBtn">Search</button>
+          </div>
+          <div id="skillsList">Loading skills...</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card wide">
       <h2>Diagnostics &amp; Service Logs</h2>
       <div class="toolbar">
         <button type="button" class="secondary" id="restartAtvvoiceBtn">Restart ATVVoice</button>
@@ -274,6 +423,25 @@ _HTML_PAGE = """<!DOCTYPE html>
       <pre id="logsOutput">Click "Refresh Logs" to load journalctl output.</pre>
     </section>
   </main>
+
+  <aside class="palette-overlay" id="paletteOverlay" aria-label="Quick Command Palette">
+    <div class="macro-row-head">
+      <strong style="color:var(--accent);">Quick Command Palette</strong>
+      <div class="toolbar" style="margin:0;">
+        <button type="button" class="secondary" id="paletteUpBtn">Up</button>
+        <button type="button" class="secondary" id="paletteDownBtn">Down</button>
+        <button type="button" id="paletteConfirmBtn">Run</button>
+        <button type="button" class="secondary" id="paletteCloseBtn">Close</button>
+      </div>
+    </div>
+    <div class="palette-tabs">
+      <button type="button" class="palette-tab" data-tab="pinned">Pinned</button>
+      <button type="button" class="palette-tab" data-tab="recent">Recent</button>
+      <button type="button" class="palette-tab" data-tab="all">All</button>
+    </div>
+    <input id="paletteQueryInput" type="text" placeholder="Fuzzy filter commands..." style="margin-bottom:0.35rem;" />
+    <div class="palette-items" id="paletteItems"></div>
+  </aside>
 
   <div id="toast"></div>
 
@@ -486,14 +654,357 @@ _HTML_PAGE = """<!DOCTYPE html>
       }
     }
 
+    function parseAliases(raw) {
+      return String(raw || "").split(",").map(s => s.trim()).filter(Boolean);
+    }
+
+    function buildPrefixSelect(currentPrefix) {
+      const sel = document.createElement("select");
+      for (const [val, label] of [["/", "/"], ["$", "$"], ["", "(none)"]]) {
+        const opt = document.createElement("option");
+        opt.value = val;
+        opt.textContent = label;
+        if (val === currentPrefix) opt.selected = true;
+        sel.appendChild(opt);
+      }
+      return sel;
+    }
+
+    function renderMacros(macros) {
+      const container = document.getElementById("macrosList");
+      if (!macros || !macros.length) {
+        container.textContent = "No command macros configured.";
+        return;
+      }
+      const nodes = macros.map(macro => {
+        const row = document.createElement("div");
+        row.className = "macro-row";
+
+        const head = document.createElement("div");
+        head.className = "macro-row-head";
+
+        const titleWrap = document.createElement("div");
+        const title = document.createElement("strong");
+        title.textContent = macro.label + " ";
+        const idPill = document.createElement("span");
+        idPill.className = "pill";
+        idPill.textContent = "macro:" + macro.id;
+        titleWrap.appendChild(title);
+        titleWrap.appendChild(idPill);
+
+        const actions = document.createElement("div");
+        actions.className = "toolbar";
+        actions.style.margin = "0";
+
+        const fields = document.createElement("div");
+        fields.className = "macro-fields";
+        const prefixSel = buildPrefixSelect(macro.prefix || "");
+        const labelInput = document.createElement("input");
+        labelInput.type = "text";
+        labelInput.value = macro.label || "";
+        const cmdInput = document.createElement("input");
+        cmdInput.type = "text";
+        cmdInput.value = macro.command || "";
+        fields.appendChild(prefixSel);
+        fields.appendChild(labelInput);
+        fields.appendChild(cmdInput);
+
+        const extra = document.createElement("div");
+        extra.className = "toolbar";
+        extra.style.margin = "0.5rem 0 0";
+        const aliasesInput = document.createElement("input");
+        aliasesInput.type = "text";
+        aliasesInput.placeholder = "Voice aliases";
+        aliasesInput.value = (macro.aliases || []).join(", ");
+        aliasesInput.style.flex = "1";
+        aliasesInput.style.margin = "0";
+
+        const enterLabel = document.createElement("label");
+        enterLabel.style.margin = "0";
+        enterLabel.style.display = "flex";
+        enterLabel.style.alignItems = "center";
+        enterLabel.style.gap = "0.3rem";
+        enterLabel.style.color = "var(--text)";
+        const enterBox = document.createElement("input");
+        enterBox.type = "checkbox";
+        enterBox.checked = Boolean(macro.auto_enter);
+        enterLabel.appendChild(enterBox);
+        enterLabel.appendChild(document.createTextNode("Enter"));
+
+        const pinLabel = document.createElement("label");
+        pinLabel.style.margin = "0";
+        pinLabel.style.display = "flex";
+        pinLabel.style.alignItems = "center";
+        pinLabel.style.gap = "0.3rem";
+        pinLabel.style.color = "var(--text)";
+        const pinBox = document.createElement("input");
+        pinBox.type = "checkbox";
+        pinBox.checked = Boolean(macro.pinned);
+        pinLabel.appendChild(pinBox);
+        pinLabel.appendChild(document.createTextNode("Pinned"));
+
+        extra.appendChild(aliasesInput);
+        extra.appendChild(enterLabel);
+        extra.appendChild(pinLabel);
+
+        const saveBtn = document.createElement("button");
+        saveBtn.type = "button";
+        saveBtn.className = "secondary";
+        saveBtn.textContent = "Save";
+        saveBtn.addEventListener("click", () => upsertMacro({
+          id: macro.id,
+          label: labelInput.value.trim(),
+          command: cmdInput.value.trim(),
+          prefix: prefixSel.value,
+          auto_enter: enterBox.checked,
+          pinned: pinBox.checked,
+          aliases: parseAliases(aliasesInput.value),
+          source: macro.source || "custom",
+        }));
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "danger";
+        delBtn.textContent = "Delete";
+        delBtn.addEventListener("click", () => deleteMacro(macro.id));
+
+        actions.appendChild(saveBtn);
+        actions.appendChild(delBtn);
+        head.appendChild(titleWrap);
+        head.appendChild(actions);
+
+        row.appendChild(head);
+        row.appendChild(fields);
+        row.appendChild(extra);
+        return row;
+      });
+      container.replaceChildren(...nodes);
+    }
+
+    async function loadMacros() {
+      try {
+        const res = await api("/api/macros");
+        renderMacros(res.macros || []);
+      } catch (err) {
+        notify("Macros error: " + err.message, true);
+      }
+    }
+
+    async function upsertMacro(payload) {
+      try {
+        await api("/api/macros", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify(payload),
+        });
+        notify("Saved macro: " + payload.id);
+        await loadMacros();
+        await loadConfig();
+        await loadPalette();
+      } catch (err) {
+        notify("Macro save failed: " + err.message, true);
+      }
+    }
+
+    async function deleteMacro(id) {
+      try {
+        await api("/api/macros", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({ action: "delete", id }),
+        });
+        notify("Deleted macro: " + id);
+        await loadMacros();
+        await loadConfig();
+        await loadPalette();
+      } catch (err) {
+        notify("Macro delete failed: " + err.message, true);
+      }
+    }
+
+    function renderSkills(skills) {
+      const container = document.getElementById("skillsList");
+      if (!skills || !skills.length) {
+        container.textContent = "No matching skills discovered.";
+        return;
+      }
+      const nodes = skills.map(skill => {
+        const row = document.createElement("div");
+        row.className = "skill-row";
+
+        const head = document.createElement("div");
+        head.className = "skill-row-head";
+
+        const info = document.createElement("div");
+        const title = document.createElement("strong");
+        title.textContent = (skill.prefix || "") + skill.command + " ";
+        const srcPill = document.createElement("span");
+        srcPill.className = "pill";
+        srcPill.textContent = skill.source || "unknown";
+        info.appendChild(title);
+        info.appendChild(srcPill);
+
+        const addBtn = document.createElement("button");
+        addBtn.type = "button";
+        addBtn.textContent = "Pin Macro";
+        addBtn.addEventListener("click", () => upsertMacro({
+          id: skill.id,
+          label: skill.label || skill.command,
+          command: skill.command,
+          prefix: skill.prefix || "",
+          auto_enter: Boolean(skill.auto_enter),
+          pinned: true,
+          aliases: skill.aliases || [],
+          source: skill.source || "custom",
+        }));
+
+        head.appendChild(info);
+        head.appendChild(addBtn);
+        row.appendChild(head);
+
+        if (skill.description) {
+          const desc = document.createElement("div");
+          desc.style.fontSize = "0.82rem";
+          desc.style.color = "var(--muted)";
+          desc.textContent = skill.description;
+          row.appendChild(desc);
+        }
+        return row;
+      });
+      container.replaceChildren(...nodes);
+    }
+
+    async function loadSkills() {
+      try {
+        const q = document.getElementById("skillSearchInput").value || "";
+        const res = await api(`/api/skills?q=${encodeURIComponent(q)}`);
+        renderSkills(res.skills || []);
+      } catch (err) {
+        notify("Skills error: " + err.message, true);
+      }
+    }
+
+    async function syncHexVocabulary() {
+      try {
+        const res = await api("/api/hex/vocabulary/sync", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: "{}",
+        });
+        const statusEl = document.getElementById("hexSyncStatus");
+        const summary = `Added: ${res.added.length}, Skipped: ${res.skipped.length}, Errors: ${res.errors.length}`;
+        statusEl.textContent = res.errors.length ? `${summary} (${res.errors[0]})` : summary;
+        notify("Hex vocabulary sync complete.");
+      } catch (err) {
+        notify("Hex sync failed: " + err.message, true);
+      }
+    }
+
+    function renderPalette(snap) {
+      const overlay = document.getElementById("paletteOverlay");
+      overlay.classList.toggle("open", Boolean(snap.is_open));
+
+      document.querySelectorAll(".palette-tab").forEach(btn => {
+        btn.classList.toggle("active", btn.dataset.tab === snap.active_tab);
+      });
+
+      const queryInput = document.getElementById("paletteQueryInput");
+      if (document.activeElement !== queryInput && queryInput.value !== (snap.query || "")) {
+        queryInput.value = snap.query || "";
+      }
+
+      const list = document.getElementById("paletteItems");
+      const items = snap.items || [];
+      if (!items.length) {
+        list.textContent = "No commands in this tab.";
+        return;
+      }
+      const nodes = items.map((item, idx) => {
+        const row = document.createElement("div");
+        row.className = "palette-item" + (idx === snap.selected_index ? " selected" : "");
+
+        const left = document.createElement("span");
+        left.textContent = (item.prefix || "") + item.command;
+
+        const right = document.createElement("span");
+        right.className = "pill";
+        right.textContent = item.source || "macro";
+
+        row.appendChild(left);
+        row.appendChild(right);
+        return row;
+      });
+      list.replaceChildren(...nodes);
+    }
+
+    async function loadPalette() {
+      try {
+        const snap = await api("/api/palette");
+        renderPalette(snap);
+      } catch (_) {
+        // Ignore transient polling errors
+      }
+    }
+
+    async function sendPaletteAction(payload) {
+      try {
+        const snap = await api("/api/palette/action", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify(payload),
+        });
+        renderPalette(snap);
+      } catch (err) {
+        notify("Palette error: " + err.message, true);
+      }
+    }
+
     document.getElementById("toggleMicBtn").addEventListener("click", () => switchMic(null));
     document.getElementById("saveConfigBtn").addEventListener("click", saveConfig);
     document.getElementById("restartAtvvoiceBtn").addEventListener("click", () => restartService("atvvoice.service"));
     document.getElementById("restartMapperBtn").addEventListener("click", () => restartService("g9n9n-remote.service"));
     document.getElementById("refreshLogsBtn").addEventListener("click", loadLogs);
+    document.getElementById("syncHexVocabBtn").addEventListener("click", syncHexVocabulary);
+    document.getElementById("searchSkillsBtn").addEventListener("click", loadSkills);
+    document.getElementById("skillSearchInput").addEventListener("input", loadSkills);
+    document.getElementById("addCustomMacroBtn").addEventListener("click", () => {
+      const label = document.getElementById("newMacroLabel").value.trim();
+      const command = document.getElementById("newMacroCommand").value.trim();
+      const prefix = document.getElementById("newMacroPrefix").value;
+      const aliases = parseAliases(document.getElementById("newMacroAliases").value);
+      const autoEnter = document.getElementById("newMacroAutoEnter").checked;
+      const pinned = document.getElementById("newMacroPinned").checked;
+      const slug = (command || label).toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-|-$/g, "") || "custom";
+      upsertMacro({
+        id: slug,
+        label: label || command,
+        command,
+        prefix,
+        auto_enter: autoEnter,
+        pinned,
+        aliases,
+        source: "custom",
+      });
+    });
+
+    document.getElementById("togglePaletteBtn").addEventListener("click", () => sendPaletteAction({ action: "toggle" }));
+    document.getElementById("paletteCloseBtn").addEventListener("click", () => sendPaletteAction({ action: "close" }));
+    document.getElementById("paletteUpBtn").addEventListener("click", () => sendPaletteAction({ action: "move_up" }));
+    document.getElementById("paletteDownBtn").addEventListener("click", () => sendPaletteAction({ action: "move_down" }));
+    document.getElementById("paletteConfirmBtn").addEventListener("click", () => sendPaletteAction({ action: "confirm" }));
+    document.querySelectorAll(".palette-tab").forEach(btn => {
+      btn.addEventListener("click", () => sendPaletteAction({ action: "set_tab", tab: btn.dataset.tab }));
+    });
+    document.getElementById("paletteQueryInput").addEventListener("input", e => {
+      sendPaletteAction({ action: "set_query", query: e.target.value });
+    });
 
     loadStatus();
     loadConfig();
+    loadMacros();
+    loadSkills();
+    loadPalette();
+    setInterval(loadPalette, 1500);
   </script>
 </body>
 </html>
@@ -625,6 +1136,82 @@ def handle_request(
         try:
             return _json_response(200, backend.get_logs(service, lines=lines))
         except (ValueError, TypeError) as exc:
+            return _json_response(400, {"error": str(exc)})
+
+    if route == "/api/skills":
+        if method != "GET":
+            return _json_response(405, {"error": "Method not allowed"})
+        query = parse_qs(parsed_url.query)
+        q = query.get("q", [""])[0]
+        try:
+            return _json_response(200, backend.list_skills(query=q))
+        except (ValueError, TypeError) as exc:
+            return _json_response(400, {"error": str(exc)})
+
+    if route == "/api/macros":
+        if method == "GET":
+            return _json_response(200, backend.get_macros())
+        if method == "POST":
+            header_err = _validate_post_headers(headers)
+            if header_err is not None:
+                return header_err
+            try:
+                payload = _parse_json_body(body)
+                action = payload.get("action")
+                if action == "delete" or payload.get("delete") is True:
+                    macro_id = payload.get("id")
+                    if not isinstance(macro_id, str):
+                        raise ValueError("Missing or invalid 'id' field")
+                    return _json_response(200, backend.delete_macro(macro_id))
+                macro_payload = payload.get("macro") if isinstance(payload.get("macro"), dict) else payload
+                if "action" in macro_payload and action in ("upsert", "toggle", "toggle_pin", "import"):
+                    macro_payload = {k: v for k, v in macro_payload.items() if k != "action"}
+                return _json_response(200, backend.upsert_macro(macro_payload))
+            except (json.JSONDecodeError, ValueError, TypeError, KeyError) as exc:
+                return _json_response(400, {"error": str(exc)})
+        return _json_response(405, {"error": "Method not allowed"})
+
+    if route == "/api/palette":
+        if method != "GET":
+            return _json_response(405, {"error": "Method not allowed"})
+        return _json_response(200, backend.get_palette())
+
+    if route == "/api/palette/action":
+        if method != "POST":
+            return _json_response(405, {"error": "Method not allowed"})
+        header_err = _validate_post_headers(headers)
+        if header_err is not None:
+            return header_err
+        try:
+            payload = _parse_json_body(body)
+            action = payload.get("action")
+            tab = payload.get("tab")
+            query_text = payload.get("query")
+            if action is None and isinstance(tab, str):
+                action = "set_tab"
+            if not isinstance(action, str) or not action.strip():
+                raise ValueError("Missing or invalid 'action' field")
+            if query_text is not None and not isinstance(query_text, str):
+                raise ValueError("'query' must be a string")
+            if tab is not None and not isinstance(tab, str):
+                raise ValueError("'tab' must be a string")
+            return _json_response(
+                200,
+                backend.palette_action(action.strip(), query=query_text, tab=tab),
+            )
+        except (json.JSONDecodeError, ValueError, TypeError) as exc:
+            return _json_response(400, {"error": str(exc)})
+
+    if route == "/api/hex/vocabulary/sync":
+        if method != "POST":
+            return _json_response(405, {"error": "Method not allowed"})
+        header_err = _validate_post_headers(headers)
+        if header_err is not None:
+            return header_err
+        try:
+            _parse_json_body(body, allow_empty=True)
+            return _json_response(200, backend.sync_hex_vocabulary())
+        except (json.JSONDecodeError, ValueError, TypeError) as exc:
             return _json_response(400, {"error": str(exc)})
 
     return _json_response(404, {"error": f"Not found: {route}"})

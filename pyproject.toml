@@ -18,3 +18,6 @@ g9n9n-remote-ui = "g9n9n_remote.tray:main"
 
 [tool.setuptools.packages.find]
 include = ["g9n9n_remote*"]
+
+[tool.setuptools.package-data]
+g9n9n_remote = ["assets/*.svg"]

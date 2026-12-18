@@ -343,7 +343,7 @@ class TestDesktopEntryAndScript(unittest.TestCase):
         self.assertEqual(entry.get("Type"), "Application")
         self.assertEqual(entry.get("Name"), "G9N9N Control Center")
         self.assertEqual(entry.get("Exec"), "g9n9n-remote-ui")
-        self.assertEqual(entry.get("Icon"), "audio-input-microphone")
+        self.assertEqual(entry.get("Icon"), "g9n9n-remote")
         self.assertEqual(entry.get("Categories"), "Utility;AudioVideo;")
         self.assertEqual(entry.get("Terminal"), "false")
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Callable, Sequence
+from pathlib import Path
 import signal
 import threading
 from typing import Any
@@ -17,6 +18,14 @@ from g9n9n_remote.web_ui import DEFAULT_HOST, DEFAULT_PORT, ControlCenterServer
 APP_ID = "g9n9n-remote-ui"
 ICON_NAME = "audio-input-microphone"
 REFRESH_INTERVAL_SECONDS = 5
+
+
+def resolve_tray_icon() -> str:
+    """Return path to bundled remote SVG tray icon, or fallback theme icon name."""
+    bundled = Path(__file__).resolve().with_name("assets") / "g9n9n-remote-tray.svg"
+    if bundled.is_file():
+        return str(bundled)
+    return ICON_NAME
 
 
 def build_tray_summary(status: dict[str, Any]) -> str:
@@ -196,7 +205,7 @@ def main(
 
             indicator = indicator_mod.Indicator.new(
                 APP_ID,
-                ICON_NAME,
+                resolve_tray_icon(),
                 indicator_mod.IndicatorCategory.APPLICATION_STATUS,
             )
             indicator.set_status(indicator_mod.IndicatorStatus.ACTIVE)

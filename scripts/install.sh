@@ -59,6 +59,9 @@ fi
 info "Installing desktop entry into $APPLICATIONS_DIR..."
 mkdir -p "$APPLICATIONS_DIR"
 install -m 0644 "$REPO_ROOT/deploy/g9n9n-remote-ui.desktop" "$APPLICATIONS_DIR/g9n9n-remote-ui.desktop"
+ICONS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps"
+mkdir -p "$ICONS_DIR"
+install -m 0644 "$REPO_ROOT/g9n9n_remote/assets/g9n9n-remote.svg" "$ICONS_DIR/g9n9n-remote.svg"
 
 info "Installing systemd --user service units into $SYSTEMD_USER_DIR..."
 mkdir -p "$SYSTEMD_USER_DIR"

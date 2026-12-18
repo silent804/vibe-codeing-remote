@@ -8,3 +8,7 @@
 - **Hex**：本機離線語音聽寫工具（`~/.local/bin/hex`），透過全域熱鍵（本專案設定為 `Ctrl+Alt+Space`）觸發錄音，從系統預設麥克風收音後轉為文字並貼上至目前聚焦視窗。
 - **Key Mapper Daemon**：本專案實作的 Python 常駐程式。透過 `evdev` 獨佔攔截（`grab`）G9N9N 的 HID 輸入節點，並透過 `UInput` 虛擬鍵盤送出對應的通用控制鍵、AI CLI 快捷鍵與 Hex 觸發熱鍵。
 - **Vibe Coding 控制模式**：針對終端機 AI 工具（如 `claude`、`opencode`、`agy`）與通用桌面操作最佳化的按鍵映射方案（包含方向導覽、送出、取消、中斷、模式切換與語音上屏）。
+- **AppConfig (`config.json`)**：統一存放在 `~/.config/g9n9n-remote/config.json` 的使用者設定檔，涵蓋遙控器 MAC、ATVVoice 音訊參數（Gain / Keep-Alive / Frame Timeout）、語音模式、按鍵映射與長按門檻。
+- **Mic Switcher**：透過 PipeWire (`wpctl`) 動態探索系統音訊輸入源，在 `Chromecast Remote` 與筆電／桌面預設麥克風之間快速切換（可由 UI 點擊或遙控器 `Input` 鍵 `KEY_TV` 觸發，並透過桌面通知提示）。
+- **Control Center (Tray + Web UI)**：面向完整發行版的圖形控制中心。由 GNOME 系統列 Tray 圖示（提供快速切麥克風與狀態檢視）與本機 Web UI（提供完整設定、按鍵映射編輯、即時診斷與服務管理）組成。
+- **語音模式（Hold-to-Talk / Toggle）**：`Hold-to-Talk` 為按住語音鍵說話、放開上屏；`Toggle` 為按一下開始持續收音、再按一下結束。搭配 **Auto-Reopen（自動分段續錄）** 可在到達韌體約 60 秒串流上限時自動分段上屏並透過 D-Bus `MicOpen` 續錄。

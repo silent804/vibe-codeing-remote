@@ -5,11 +5,14 @@ Wants=pipewire.service
 
 [Service]
 Type=simple
-# Replace 70:4f:08:22:19:86 with your G9N9N Bluetooth MAC address,
-# or override G9N9N_MAC in ~/.config/atvvoice/env.
-Environment="G9N9N_MAC=70:4f:08:22:19:86"
+# Set G9N9N_MAC or override via ~/.config/atvvoice/env (managed by g9n9n-remote).
+Environment="G9N9N_MAC="
+Environment="G9N9N_GAIN=0"
+Environment="G9N9N_FRAME_TIMEOUT=0"
+Environment="G9N9N_KEEP_ALIVE=10"
+Environment="ATVVOICE_ARGS=--frame-timeout 0 --gain 0 --keep-alive 10"
 EnvironmentFile=-%h/.config/atvvoice/env
-ExecStart=%h/.local/bin/atvvoice --device ${G9N9N_MAC} --frame-timeout 0 --gain 0
+ExecStart=%h/.local/bin/atvvoice $ATVVOICE_ARGS
 Restart=on-failure
 RestartSec=5
 

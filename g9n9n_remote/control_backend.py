@@ -1,0 +1,198 @@
+"""Backend service layer for the Control Center Web UI and Tray."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import asdict
+import os
+from pathlib import Path
+import shutil
+import threading
+from typing import Any
+
+from g9n9n_remote.__main__ import find_hex_binary
+from g9n9n_remote.config import (
+    DEFAULT_ATVVOICE_ENV_PATH,
+    DEFAULT_CONFIG_PATH,
+    AppConfig,
+    load_config,
+    save_config,
+    write_atvvoice_env,
+)
+from g9n9n_remote.discovery import InputDeviceInfo, find_g9n9n_devices
+from g9n9n_remote.evdev_adapter import list_evdev_devices
+from g9n9n_remote.mapper import ACTION_MAP, BUTTON_KEYCODES
+from g9n9n_remote.mic_switcher import (
+    MicSwitcherError,
+    list_pipewire_sources,
+    set_default_source,
+    toggle_microphone,
+)
+from g9n9n_remote.system import CommandRunner
+
+MANAGED_SERVICES: tuple[str, ...] = ("atvvoice.service", "g9n9n-remote.service")
+
+
+def _validate_service(service: str) -> str:
+    if service not in MANAGED_SERVICES:
+        allowed = ", ".join(MANAGED_SERVICES)
+        raise ValueError(f"Unsupported service {service!r}; expected one of: {allowed}")
+    return service
+
+
+def _find_atvvoice_binary() -> str | None:
+    which_atv = shutil.which("atvvoice")
+    if which_atv:
+        return which_atv
+    local_atv = os.path.expanduser("~/.local/bin/atvvoice")
+    if os.path.isfile(local_atv) and os.access(local_atv, os.X_OK):
+        return local_atv
+    return None
+
+
+class ControlBackend:
+    """Coordinates status checks, config persistence, mic switching, and systemd actions."""
+
+    def __init__(
+        self,
+        runner: CommandRunner,
+        config_path: Path = DEFAULT_CONFIG_PATH,
+        env_path: Path = DEFAULT_ATVVOICE_ENV_PATH,
+        *,
+        device_lister: Callable[[], list[InputDeviceInfo]] | None = None,
+        hex_finder: Callable[[], str | None] | None = None,
+        atvvoice_finder: Callable[[], str | None] | None = None,
+        uinput_path: str = "/dev/uinput",
+    ) -> None:
+        self.runner = runner
+        self.config_path = Path(config_path)
+        self.env_path = Path(env_path)
+        self._device_lister = device_lister or list_evdev_devices
+        self._hex_finder = hex_finder or find_hex_binary
+        self._atvvoice_finder = atvvoice_finder or _find_atvvoice_binary
+        self._uinput_path = uinput_path
+        self._config_lock = threading.Lock()
+
+    def get_status(self) -> dict[str, Any]:
+        """Return PipeWire sources, systemd service states, and hardware diagnostics."""
+        sources: list[dict[str, Any]] = []
+        sources_error: str | None = None
+        try:
+            sources = [asdict(src) for src in list_pipewire_sources(self.runner)]
+        except MicSwitcherError as exc:
+            sources_error = str(exc)
+
+        services: dict[str, str] = {}
+        for service in MANAGED_SERVICES:
+            result = self.runner.run(["systemctl", "--user", "is-active", service])
+            state = result.stdout.strip()
+            if not state:
+                state = "active" if result.ok else "unknown"
+            services[service] = state
+
+        hex_installed = bool(self._hex_finder())
+        atvvoice_installed = bool(self._atvvoice_finder())
+        uinput_writable = os.access(self._uinput_path, os.W_OK)
+
+        g9n9n_connected = False
+        try:
+            g9n9n_connected = bool(find_g9n9n_devices(self._device_lister()))
+        except Exception:
+            g9n9n_connected = False
+
+        status: dict[str, Any] = {
+            "sources": sources,
+            "services": services,
+            "hex_installed": hex_installed,
+            "atvvoice_installed": atvvoice_installed,
+            "uinput_writable": uinput_writable,
+            "g9n9n_connected": g9n9n_connected,
+        }
+        if sources_error is not None:
+            status["sources_error"] = sources_error
+        return status
+
+    def get_config(self) -> dict[str, Any]:
+        """Load AppConfig and include available button and action choices for the UI."""
+        config = load_config(self.config_path)
+        data = asdict(config)
+        data["available_actions"] = sorted([*ACTION_MAP.keys(), "switch_mic", "none"])
+        data["available_buttons"] = sorted([*BUTTON_KEYCODES.keys(), "back"])
+        return data
+
+    def update_config(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Validate and persist AppConfig, sync ATVVoice env, and restart services."""
+        if not isinstance(payload, dict):
+            raise TypeError(f"payload must be a dict, got {type(payload).__name__}")
+
+        with self._config_lock:
+            current = load_config(self.config_path).to_dict()
+            merged = {**current, **payload}
+            config = AppConfig.from_dict(merged)
+
+            save_config(config, self.config_path)
+            write_atvvoice_env(config, self.env_path)
+
+        restarted: dict[str, bool] = {}
+        for service in MANAGED_SERVICES:
+            res = self.runner.run(["systemctl", "--user", "restart", service])
+            restarted[service] = res.ok
+
+        return {
+            "ok": all(restarted.values()),
+            "config": config.to_dict(),
+            "restarted": restarted,
+        }
+
+    def switch_mic(self, node_id: int | None = None) -> dict[str, Any]:
+        """Toggle between remote/PC mic when node_id is None, or select node_id."""
+        if node_id is None:
+            updated = toggle_microphone(self.runner, notify=True)
+            return {"ok": True, "active": asdict(updated)}
+
+        if isinstance(node_id, bool) or not isinstance(node_id, int):
+            raise TypeError(f"node_id must be an int, got {type(node_id).__name__}")
+        set_default_source(self.runner, node_id)
+        self.runner.run(["notify-send", "G9N9N Mic Switcher", f"Active mic: node {node_id}"])
+        return {"ok": True, "node_id": node_id}
+
+    def restart_service(self, service: str) -> dict[str, Any]:
+        """Restart one of the managed systemd user services."""
+        _validate_service(service)
+        result = self.runner.run(["systemctl", "--user", "restart", service])
+        return {
+            "ok": result.ok,
+            "service": service,
+            "returncode": result.returncode,
+            "stderr": result.stderr.strip(),
+        }
+
+    def get_logs(self, service: str, lines: int = 50) -> dict[str, Any]:
+        """Fetch recent journalctl user logs for a managed service."""
+        _validate_service(service)
+        if isinstance(lines, bool) or not isinstance(lines, int):
+            raise TypeError(f"lines must be an int, got {type(lines).__name__}")
+        if lines <= 0:
+            raise ValueError(f"lines must be > 0, got {lines}")
+        clamped_lines = min(lines, 500)
+
+        result = self.runner.run(
+            [
+                "journalctl",
+                "--user",
+                "-u",
+                service,
+                "-n",
+                str(clamped_lines),
+                "--no-pager",
+                "-o",
+                "short-iso",
+            ]
+        )
+        return {
+            "ok": result.ok,
+            "service": service,
+            "lines": clamped_lines,
+            "logs": result.stdout,
+            "stderr": result.stderr.strip(),
+        }

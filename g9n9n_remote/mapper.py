@@ -1,7 +1,8 @@
 """Pure key mapping state machine."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from g9n9n_remote.events import KeyEvent, VirtualKeyboardSink
 from g9n9n_remote.keycodes import (
@@ -16,6 +17,7 @@ from g9n9n_remote.keycodes import (
     KEY_LEFT,
     KEY_LEFTALT,
     KEY_LEFTCTRL,
+    KEY_LEFTMETA,
     KEY_LEFTSHIFT,
     KEY_MACRO1,
     KEY_MACRO2,
@@ -33,6 +35,7 @@ from g9n9n_remote.keycodes import (
     KEY_STATE_RELEASE,
     KEY_STATE_REPEAT,
     KEY_TAB,
+    KEY_TV,
     KEY_U,
     KEY_UP,
     KEY_VOICECOMMAND,
@@ -40,6 +43,9 @@ from g9n9n_remote.keycodes import (
     KEY_VOLUMEUP,
     KEY_WWW,
 )
+
+if TYPE_CHECKING:
+    from g9n9n_remote.config import AppConfig
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,6 +91,121 @@ DEFAULT_KEY_MAP: dict[int, KeyMapping] = {
 DEFAULT_LONG_PRESS_THRESHOLD = 0.5
 VOICE_KEY_CODES = frozenset({KEY_ASSISTANT, KEY_SEARCH, KEY_VOICECOMMAND})
 
+ACTION_MAP: dict[str, KeyMapping] = {
+    "up": KEY_UP,
+    "down": KEY_DOWN,
+    "left": KEY_LEFT,
+    "right": KEY_RIGHT,
+    "enter": KEY_ENTER,
+    "esc": KEY_ESC,
+    "page_up": KEY_PAGEUP,
+    "page_down": KEY_PAGEDOWN,
+    "ctrl_c": CTRL_C_COMBO,
+    "shift_tab": SHIFT_TAB_COMBO,
+    "alt_tab": ALT_TAB_COMBO,
+    "ctrl_u": CTRL_U_COMBO,
+    "space": KEY_SPACE,
+    "tab": KEY_TAB,
+}
+
+BUTTON_KEYCODES: dict[str, tuple[int, ...]] = {
+    "up": (KEY_UP,),
+    "down": (KEY_DOWN,),
+    "left": (KEY_LEFT,),
+    "right": (KEY_RIGHT,),
+    "select": (KEY_SELECT, KEY_ENTER),
+    "volume_up": (KEY_VOLUMEUP,),
+    "volume_down": (KEY_VOLUMEDOWN,),
+    "mute": (KEY_MUTE,),
+    "home": (KEY_HOMEPAGE, KEY_HOME),
+    "youtube": (KEY_MACRO1, KEY_WWW, KEY_PROG1),
+    "netflix": (KEY_MACRO2, KEY_MEDIA, KEY_PROG2),
+    "input": (KEY_TV,),
+}
+
+_HOTKEY_MODIFIERS: dict[str, int] = {
+    "ctrl": KEY_LEFTCTRL,
+    "control": KEY_LEFTCTRL,
+    "alt": KEY_LEFTALT,
+    "shift": KEY_LEFTSHIFT,
+    "super": KEY_LEFTMETA,
+    "meta": KEY_LEFTMETA,
+    "win": KEY_LEFTMETA,
+}
+
+_HOTKEY_KEYS: dict[str, int] = {
+    "space": KEY_SPACE,
+    "tab": KEY_TAB,
+    "enter": KEY_ENTER,
+    "return": KEY_ENTER,
+    "esc": KEY_ESC,
+    "escape": KEY_ESC,
+    "up": KEY_UP,
+    "down": KEY_DOWN,
+    "left": KEY_LEFT,
+    "right": KEY_RIGHT,
+    "page_up": KEY_PAGEUP,
+    "pageup": KEY_PAGEUP,
+    "page_down": KEY_PAGEDOWN,
+    "pagedown": KEY_PAGEDOWN,
+    "a": 30,
+    "b": 48,
+    "c": KEY_C,
+    "d": 32,
+    "e": 18,
+    "f": 33,
+    "g": 34,
+    "h": 35,
+    "i": 23,
+    "j": 36,
+    "k": 37,
+    "l": 38,
+    "m": 50,
+    "n": 49,
+    "o": 24,
+    "p": 25,
+    "q": 16,
+    "r": 19,
+    "s": 31,
+    "t": 20,
+    "u": KEY_U,
+    "v": 47,
+    "w": 17,
+    "x": 45,
+    "y": 21,
+    "z": 44,
+    **{f"f{i}": 58 + i for i in range(1, 11)},
+    "f11": 87,
+    "f12": 88,
+}
+
+
+def parse_hotkey(hotkey: str) -> KeyCombo:
+    """Parse a human-readable hotkey string like 'Ctrl+Alt+Space' into a KeyCombo."""
+    if not isinstance(hotkey, str) or not hotkey.strip():
+        raise ValueError("hotkey must be a non-empty string")
+    parts = [part.strip().lower() for part in hotkey.split("+")]
+    if any(not part for part in parts):
+        raise ValueError(f"Invalid hotkey syntax: {hotkey!r}")
+
+    modifiers: list[int] = []
+    main_key: int | None = None
+    for part in parts:
+        if part in _HOTKEY_MODIFIERS:
+            mod = _HOTKEY_MODIFIERS[part]
+            if mod not in modifiers:
+                modifiers.append(mod)
+        elif part in _HOTKEY_KEYS:
+            if main_key is not None:
+                raise ValueError(f"Hotkey must have exactly one non-modifier key: {hotkey!r}")
+            main_key = _HOTKEY_KEYS[part]
+        else:
+            raise ValueError(f"Unsupported key {part!r} in hotkey {hotkey!r}")
+
+    if main_key is None:
+        raise ValueError(f"Hotkey must specify a non-modifier key: {hotkey!r}")
+    return KeyCombo(key=main_key, modifiers=tuple(modifiers))
+
 
 class KeyMapper:
     """Translates raw remote KeyEvents into virtual keyboard actions."""
@@ -95,20 +216,85 @@ class KeyMapper:
         key_map: Mapping[int, KeyMapping] | None = None,
         long_press_threshold: float = DEFAULT_LONG_PRESS_THRESHOLD,
         on_voice_active: Callable[[bool], None] | None = None,
+        on_switch_mic: Callable[[], None] | None = None,
+        switch_mic_codes: Iterable[int] = (),
+        back_short_action: KeyCombo | None = None,
+        on_tick: Callable[[float], None] | None = None,
     ) -> None:
         self._sink = sink
-        self._key_map = DEFAULT_KEY_MAP if key_map is None else dict(key_map)
+        self._key_map = dict(DEFAULT_KEY_MAP) if key_map is None else dict(key_map)
         self._long_press_threshold = long_press_threshold
         self._on_voice_active = on_voice_active
+        self._on_switch_mic = on_switch_mic
+        self._switch_mic_codes = frozenset(switch_mic_codes)
+        self._back_short_action = back_short_action or KeyCombo(key=KEY_ESC)
+        self._on_tick = on_tick
         self._pressed_keys: list[int] = []
         self._back_pressed_at: float | None = None
         self._back_long_triggered = False
         self._voice_active = False
 
+    @classmethod
+    def from_config(
+        cls,
+        sink: VirtualKeyboardSink,
+        config: AppConfig,
+        *,
+        on_voice_active: Callable[[bool], None] | None = None,
+        on_switch_mic: Callable[[], None] | None = None,
+        on_tick: Callable[[float], None] | None = None,
+    ) -> KeyMapper:
+        """Build a KeyMapper configured from an AppConfig instance."""
+        key_map: dict[int, KeyMapping] = dict(DEFAULT_KEY_MAP)
+        voice_hotkey = parse_hotkey(config.hex_hotkey)
+        for voice_code in VOICE_KEY_CODES:
+            key_map[voice_code] = voice_hotkey
+        switch_mic_codes: set[int] = set()
+
+        for button, action in config.button_mappings.items():
+            codes = BUTTON_KEYCODES.get(button)
+            if codes is None:
+                continue
+            if action == "switch_mic":
+                for code in codes:
+                    key_map.pop(code, None)
+                    switch_mic_codes.add(code)
+            elif action in ("none", ""):
+                for code in codes:
+                    key_map.pop(code, None)
+            elif action in ACTION_MAP:
+                target = ACTION_MAP[action]
+                for code in codes:
+                    key_map[code] = target
+
+        back_action_name = config.button_mappings.get("back", "esc")
+        back_target = ACTION_MAP.get(back_action_name, KEY_ESC)
+        back_short = (
+            back_target
+            if isinstance(back_target, KeyCombo)
+            else KeyCombo(key=back_target)
+        )
+
+        return cls(
+            sink=sink,
+            key_map=key_map,
+            long_press_threshold=config.long_press_threshold_s,
+            on_voice_active=on_voice_active,
+            on_switch_mic=on_switch_mic,
+            switch_mic_codes=switch_mic_codes,
+            back_short_action=back_short,
+            on_tick=on_tick,
+        )
+
     def handle_event(self, event: KeyEvent) -> None:
         """Process a single KeyEvent and emit mapped virtual key events."""
         if self._on_voice_active is not None and event.code in VOICE_KEY_CODES:
             self._handle_voice_callback(event)
+            return
+
+        if event.code in self._switch_mic_codes:
+            if event.value == KEY_STATE_PRESS and self._on_switch_mic is not None:
+                self._on_switch_mic()
             return
 
         if event.code == KEY_BACK:
@@ -149,6 +335,8 @@ class KeyMapper:
         ):
             self._emit_tap(CTRL_C_COMBO)
             self._back_long_triggered = True
+        if self._on_tick is not None:
+            self._on_tick(now)
 
     def release_all(self) -> None:
         """Release all currently pressed virtual keys and modifiers in reverse order."""
@@ -194,7 +382,7 @@ class KeyMapper:
                 return
             self.tick(event.timestamp)
             if not self._back_long_triggered:
-                self._emit_tap(KeyCombo(key=KEY_ESC))
+                self._emit_tap(self._back_short_action)
             self._back_pressed_at = None
             self._back_long_triggered = False
 

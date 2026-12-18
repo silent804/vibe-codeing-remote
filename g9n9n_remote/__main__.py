@@ -6,7 +6,9 @@ import os
 import shutil
 import signal
 import subprocess
+import threading
 
+from g9n9n_remote.atvvoice_dbus import watch_atvvoice_mic
 from g9n9n_remote.daemon import run_daemon
 from g9n9n_remote.evdev_adapter import (
     EvdevInputSource,
@@ -66,16 +68,30 @@ def main() -> int:
         voice_handler = None
 
     sink = EvdevUInputSink()
+    stop_event = threading.Event()
+    dbus_thread: threading.Thread | None = None
+    if voice_handler is not None:
+        dbus_thread = threading.Thread(
+            target=watch_atvvoice_mic,
+            args=(voice_handler, stop_event),
+            daemon=True,
+        )
+        dbus_thread.start()
+
     try:
         run_daemon(
             list_devices=list_evdev_devices,
             open_source=EvdevInputSource,
             sink=sink,
+            stop_event=stop_event,
             mapper_factory=lambda: KeyMapper(sink, on_voice_active=voice_handler),
         )
     except KeyboardInterrupt:
         return 0
     finally:
+        stop_event.set()
+        if dbus_thread is not None:
+            dbus_thread.join(timeout=1.5)
         sink.close()
     return 0
 

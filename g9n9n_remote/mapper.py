@@ -9,6 +9,8 @@ from g9n9n_remote.keycodes import (
     KEY_ASSISTANT,
     KEY_BACK,
     KEY_C,
+    KEY_CAMERA_ACCESS_DISABLE,
+    KEY_CAMERA_ACCESS_TOGGLE,
     KEY_DOWN,
     KEY_ENTER,
     KEY_ESC,
@@ -85,9 +87,11 @@ DEFAULT_KEY_MAP: dict[int, KeyMapping] = {
     KEY_MACRO1: ALT_TAB_COMBO,
     KEY_WWW: ALT_TAB_COMBO,
     KEY_PROG1: ALT_TAB_COMBO,
+    KEY_CAMERA_ACCESS_DISABLE: ALT_TAB_COMBO,
     KEY_MACRO2: CTRL_U_COMBO,
     KEY_MEDIA: CTRL_U_COMBO,
     KEY_PROG2: CTRL_U_COMBO,
+    KEY_CAMERA_ACCESS_TOGGLE: CTRL_U_COMBO,
 }
 
 DEFAULT_LONG_PRESS_THRESHOLD = 0.5
@@ -123,8 +127,8 @@ BUTTON_KEYCODES: dict[str, tuple[int, ...]] = {
     "volume_down": (KEY_VOLUMEDOWN,),
     "mute": (KEY_MUTE,),
     "home": (KEY_HOMEPAGE, KEY_HOME),
-    "youtube": (KEY_MACRO1, KEY_WWW, KEY_PROG1),
-    "netflix": (KEY_MACRO2, KEY_MEDIA, KEY_PROG2),
+    "youtube": (KEY_MACRO1, KEY_WWW, KEY_PROG1, KEY_CAMERA_ACCESS_DISABLE),
+    "netflix": (KEY_MACRO2, KEY_MEDIA, KEY_PROG2, KEY_CAMERA_ACCESS_TOGGLE),
     "input": (KEY_TV,),
 }
 

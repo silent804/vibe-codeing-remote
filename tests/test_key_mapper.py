@@ -477,6 +477,24 @@ class TestKeyMapper(unittest.TestCase):
             ],
         )
 
+    def test_key_tv_triggers_on_switch_mic_with_default_config(self) -> None:
+        from g9n9n_remote.config import AppConfig
+        from g9n9n_remote.keycodes import KEY_TV
+
+        switch_calls: list[str] = []
+        mapper = KeyMapper.from_config(
+            self.sink,
+            AppConfig(),
+            on_switch_mic=lambda: switch_calls.append("switched"),
+        )
+
+        mapper.handle_event(KeyEvent(code=KEY_TV, value=KEY_STATE_PRESS))
+        mapper.handle_event(KeyEvent(code=KEY_TV, value=KEY_STATE_REPEAT))
+        mapper.handle_event(KeyEvent(code=KEY_TV, value=KEY_STATE_RELEASE))
+
+        self.assertEqual(switch_calls, ["switched"])
+        self.assertEqual(self.sink.events_by_syn, [])
+
 
 if __name__ == "__main__":
     unittest.main()

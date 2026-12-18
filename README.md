@@ -1,35 +1,100 @@
-# G9N9N AI Coding Remote (`g9n9n-remote`)
+# 🎮 G9N9N AI Coding Remote (`g9n9n-remote`)
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.11+" />
+  <img src="https://img.shields.io/badge/Ubuntu_GNOME-Wayland-E95420?style=for-the-badge&logo=ubuntu&logoColor=white" alt="Ubuntu GNOME Wayland" />
+  <img src="https://img.shields.io/badge/Audio-PipeWire-1DB954?style=for-the-badge" alt="PipeWire" />
+  <img src="https://img.shields.io/badge/Tests-171%20passing-10B981?style=for-the-badge" alt="171 tests passing" />
+  <img src="https://img.shields.io/badge/Hardware-G9N9N%20BLE%2018d1%3A9450-38BDF8?style=for-the-badge" alt="G9N9N Hardware" />
+</p>
+
+<p align="center">
+  <img src="docs/images/hero-banner.jpg" alt="G9N9N AI Coding Companion Cartoon Banner" width="100%" />
+</p>
 
 > **Your hands-free AI coding companion on Linux — talk to prompts, launch skills, and drive terminal agents with a Chromecast Voice Remote.**
 
 Turn a **$20 Google Chromecast Voice Remote (G9N9N)** (`18d1:9450`) into a one-handed voice & command controller for **Claude Code**, **Codex CLI**, **OpenCode**, and **Antigravity** on `ubuntu:GNOME` + Wayland + PipeWire.
 
-### Why Use G9N9N as Your AI Coding Companion?
+### ✨ Why Use G9N9N as Your AI Coding Companion?
 
-- **Speak Prompts Naturally**: Push-to-talk offline dictation powered by **ATVVoice** + **Hex** (`Hold-to-Talk` or `Toggle` with `Auto-Reopen`).
-- **One-Tap AI Macros & Quick Command Palette**: Fire `/usage` or `/compact` in one press, or open a non-focus-stealing floating **Quick Command Palette** (`Pinned` / `Recent` / `All`) above your terminal.
-- **Voice-Search Any Skill**: Press **Voice** while the Palette is open to fuzzy-search dozens of installed skills via `hex dictation stop --print` — never mistype a kebab-case slash or `$` command again.
-- **Hex Vocabulary Sync & Global Prefix**: Auto-discovers your local AI CLI skills (including symlinks), syncs `"sounds like"` aliases to Hex, and switches globally between `/` and `$` syntax.
-- **Control Center + Ubuntu Tray**: Manage bindings, dual-list Pinned skills, and mic switching (`Chromecast Remote` ↔ PC mic) from the Ubuntu top-bar icon or `http://127.0.0.1:8765`.
+- 🎙️ **Speak Prompts Naturally**: Push-to-talk offline dictation powered by **ATVVoice** + **Hex** (`Hold-to-Talk` or `Toggle` with `Auto-Reopen`).
+- ⚡ **One-Tap AI Macros & Quick Command Palette**: Fire `/usage` or `/compact` in one press, or open a non-focus-stealing floating **Quick Command Palette** (`Pinned` / `Recent` / `All`) above your terminal.
+- 🔍 **Voice-Search Any Skill**: Press **Voice** while the Palette is open to fuzzy-search dozens of installed skills via `hex dictation stop --print` — never mistype a kebab-case slash or `$` command again.
+- 🧠 **Hex Vocabulary Sync & Global Prefix**: Auto-discovers your local AI CLI skills (including symlinks), syncs `"sounds like"` aliases to Hex, and switches globally between `/` and `$` syntax.
+- 🎛️ **Control Center + Ubuntu Tray**: Manage bindings, dual-list Pinned skills, and mic switching (`Chromecast Remote` ↔ PC mic) from the Ubuntu top-bar icon or `http://127.0.0.1:8765`.
 
 ---
 
-## Architecture Overview
+## 🏗️ Architecture Overview
 
-```text
-  G9N9N Remote (BLE 18d1:9450, 0x0110)
-   ├── BLE GATT (ATVV / IMA-ADPCM)
-   │     └──▶ b0o/ATVVoice (atvvoice.service) ──▶ PipeWire Virtual Mic
-   │            └── journalctl state watcher ──▶ VoiceController ──▶ hex dictation start/stop [--print]
-   └── BLE HID (/dev/input/event*)
-         └──▶ g9n9n-remote (evdev grab + KeyMapper)
-                ├──▶ /dev/uinput Virtual Keyboard (keys, combos, Ctrl+Shift+V + Enter)
-                ├──▶ wl-copy (Wayland clipboard for Command Macros)
-                ├──▶ wpctl (PipeWire Mic Switcher)
-                └──▶ ~/.config/g9n9n-remote/palette_state.json (atomic state sync)
-                       ├──▶ g9n9n-remote-ui: GTK3 Floating OSD (non-focus-stealing)
-                       ├──▶ g9n9n-remote-ui: GNOME Tray (AyatanaAppIndicator3)
-                       └──▶ g9n9n-remote-ui: Control Center Web UI (127.0.0.1:8765)
+```mermaid
+flowchart LR
+    R["🎮 G9N9N Remote<br/>(BLE 18d1:9450 / 0x0110)"]
+
+    subgraph Audio["🎙️ BLE Voice Pipeline"]
+        ATV["🦀 b0o/ATVVoice<br/>(atvvoice.service)"]
+        PW["🔊 PipeWire Virtual Mic"]
+        JW["👀 Journal Watcher<br/>(atvvoice_dbus.py)"]
+        VC["🎛️ VoiceController"]
+        HEX["🧠 Hex CLI<br/>(start / stop --print)"]
+        R -->|ATVV ADPCM| ATV --> PW --> HEX
+        ATV --> JW --> VC --> HEX
+    end
+
+    subgraph Input["⌨️ HID & Command Pipeline"]
+        KM["🐍 Key Mapper Daemon<br/>(evdev + KeyMapper)"]
+        UI["⌨️ /dev/uinput<br/>(Keys, Combos, Ctrl+Shift+V)"]
+        WL["📋 wl-copy<br/>(Wayland Clipboard)"]
+        MS["🎚️ wpctl<br/>(Mic Switcher)"]
+        PS["💾 palette_state.json<br/>(Atomic IPC)"]
+        R -->|BLE HID| KM
+        KM --> UI
+        KM --> WL
+        KM --> MS
+        KM --> PS
+    end
+
+    subgraph UILayer["🖥️ Control Center & Floating OSD"]
+        OSD["🪟 GTK3 Floating OSD<br/>(Non-focus-stealing)"]
+        TRAY["📌 GNOME Tray Icon<br/>(AyatanaAppIndicator3)"]
+        WEB["🌐 Web Control Center<br/>(127.0.0.1:8765)"]
+        PS --> OSD
+        PS --> WEB
+        TRAY --> WEB
+    end
+
+    style R fill:#1e293b,stroke:#38bdf8,stroke-width:2px,color:#f8fafc
+    style ATV fill:#0f172a,stroke:#f59e0b,color:#fef3c7
+    style HEX fill:#0f172a,stroke:#10b981,color:#d1fae5
+    style KM fill:#0f172a,stroke:#38bdf8,color:#e0f2fe
+    style OSD fill:#0f172a,stroke:#a78bfa,color:#ede9fe
+    style WEB fill:#0f172a,stroke:#38bdf8,color:#e0f2fe
+```
+
+### 🔄 Voice Skill Search Flow (`Netflix → Voice → OK`)
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant Remote as 🎮 G9N9N Remote
+    participant Daemon as 🐍 g9n9n-remote
+    participant OSD as 🪟 GTK3 OSD
+    participant Hex as 🧠 Hex CLI
+    participant Term as 💻 Terminal (Claude/Codex)
+
+    User->>Remote: Press Netflix (open_palette)
+    Remote->>Daemon: HID 589
+    Daemon->>OSD: Write palette_state.json (is_open=true)
+    Note over Term: Terminal keeps keyboard focus!
+    User->>Remote: Hold Voice & say "grill me"
+    Daemon->>OSD: Switch to All tab
+    User->>Remote: Release Voice
+    Daemon->>Hex: hex dictation stop --print
+    Hex-->>Daemon: "grill me."
+    Daemon->>OSD: Fuzzy match → ▶ /grill-me
+    User->>Remote: Press OK
+    Daemon->>Term: wl-copy "/grill-me" + Ctrl+Shift+V + Enter
 ```
 
 ### Core Components & Tech Stack

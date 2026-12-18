@@ -343,6 +343,12 @@ class KeyMapper:
     def handle_event(self, event: KeyEvent) -> None:
         """Process a single KeyEvent and emit mapped virtual key events."""
         if self._on_voice_active is not None and event.code in VOICE_KEY_CODES:
+            if (
+                event.value == KEY_STATE_PRESS
+                and self._palette is not None
+                and self._palette.is_open
+            ):
+                self._palette.enable_voice_capture()
             self._handle_voice_callback(event)
             return
 

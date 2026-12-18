@@ -523,6 +523,32 @@ class TestPaletteResilienceAndSync(unittest.TestCase):
         self.assertEqual(snap["active_tab"], "all")
         self.assertTrue(snap["voice_capture"])
 
+    def test_voice_key_while_palette_open_enables_voice_capture_on_all_tab(self) -> None:
+        cfg = _sample_config()
+        palette = PaletteController(config=cfg, discovered_commands=_sample_discovered())
+        voice_events: list[bool] = []
+        mapper = KeyMapper.from_config(
+            RecordingSink(),
+            cfg,
+            palette=palette,
+            on_voice_active=voice_events.append,
+        )
+
+        # Open palette (defaults to 'pinned', voice_capture=False)
+        palette.open()
+        self.assertEqual(palette.active_tab, "pinned")
+        self.assertFalse(palette.snapshot()["voice_capture"])
+
+        # Press Voice key while palette is open -> switches to 'all' + voice_capture=True
+        mapper.handle_event(KeyEvent(code=217, value=KEY_STATE_PRESS, timestamp=2.0))
+        mapper.handle_event(KeyEvent(code=217, value=KEY_STATE_RELEASE, timestamp=2.3))
+
+        self.assertEqual(voice_events, [True, False])
+        snap = palette.snapshot()
+        self.assertTrue(snap["is_open"])
+        self.assertEqual(snap["active_tab"], "all")
+        self.assertTrue(snap["voice_capture"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -110,33 +110,13 @@ def main() -> int:
     config_path = DEFAULT_CONFIG_PATH
     config = load_config(config_path)
     runner = SubprocessCommandRunner()
-    hex_bin = find_hex_binary() if config.hex_mode in ("auto", "cli") else None
-    voice_controller: VoiceController | None = None
-    if hex_bin is not None:
-        _LOGGER.info("Using Hex CLI dictation control via %s", hex_bin)
-        voice_controller = VoiceController(
-            voice_mode=config.voice_mode,
-            auto_reopen=config.auto_reopen,
-            max_recording_s=config.max_recording_s,
-            on_dictation=make_hex_voice_handler(hex_bin),
-            on_reopen_mic=lambda: reopen_atvvoice_mic(runner),
-        )
-    else:
-        _LOGGER.info("Using %s hotkey fallback for voice control", config.hex_hotkey)
-
-    def _persist_mru(_recent_ids: list[str]) -> None:
-        try:
-            save_config(config)
-        except Exception as exc:
-            _LOGGER.warning("Failed to persist MRU macro history: %s", exc)
-
     switch_mic_handler = make_switch_mic_handler(runner)
     sink = EvdevUInputSink()
     macro_runner = CommandMacroRunner(
         runner=runner,
         sink=sink,
         recent_macro_ids=config.recent_macro_ids,
-        on_mru_update=_persist_mru,
+        on_mru_update=lambda _recent_ids: _persist_mru(config),
     )
     macro_handler = make_macro_handler(config, macro_runner)
     palette = PaletteController(
@@ -144,6 +124,33 @@ def main() -> int:
         macro_runner=macro_runner,
         state_path=config_path.parent / "palette_state.json",
     )
+
+    hex_bin = find_hex_binary() if config.hex_mode in ("auto", "cli") else None
+    voice_controller: VoiceController | None = None
+    if hex_bin is not None:
+        _LOGGER.info("Using Hex CLI dictation control via %s", hex_bin)
+        hex_voice_cb = make_hex_voice_handler(hex_bin)
+
+        def _on_dictation(active: bool) -> None:
+            if active and palette.is_open:
+                palette.enable_voice_capture()
+            hex_voice_cb(active)
+
+        voice_controller = VoiceController(
+            voice_mode=config.voice_mode,
+            auto_reopen=config.auto_reopen,
+            max_recording_s=config.max_recording_s,
+            on_dictation=_on_dictation,
+            on_reopen_mic=lambda: reopen_atvvoice_mic(runner),
+        )
+    else:
+        _LOGGER.info("Using %s hotkey fallback for voice control", config.hex_hotkey)
+
+    def _persist_mru(cfg: AppConfig) -> None:
+        try:
+            save_config(cfg)
+        except Exception as exc:
+            _LOGGER.warning("Failed to persist MRU macro history: %s", exc)
 
     def _on_voice_skill(active: bool) -> None:
         if active:

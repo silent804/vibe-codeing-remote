@@ -162,6 +162,19 @@ class PaletteController:
             self._write_state_locked(snap)
         self._notify_state_change(snap)
 
+    def enable_voice_capture(self) -> None:
+        """Switch an open palette to 'all' tab with voice_capture enabled."""
+        with self._lock:
+            if not self._is_open:
+                return
+            self._active_tab = "all"
+            self._selected_index = 0
+            self._query = ""
+            self._voice_capture = True
+            snap = self._snapshot_locked()
+            self._write_state_locked(snap)
+        self._notify_state_change(snap)
+
     def close(self) -> None:
         """Close the palette without executing any command."""
         with self._lock:

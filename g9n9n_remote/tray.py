@@ -85,15 +85,30 @@ def _build_tray_menu(
     status_item.show()
     menu.append(status_item)
 
+    def _apply_summary(summary: str) -> bool:
+        status_item.set_label(summary)
+        return False
+
+    def _run_refresh_async() -> None:
+        def _worker() -> None:
+            summary = _safe_summary(backend)
+            glib_mod.idle_add(_apply_summary, summary)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
     def refresh_status() -> bool:
-        status_item.set_label(_safe_summary(backend))
+        _run_refresh_async()
         return True
 
     def on_switch_mic(_widget: Any) -> None:
-        try:
-            backend.switch_mic()
-        finally:
-            refresh_status()
+        def _worker() -> None:
+            try:
+                backend.switch_mic()
+            finally:
+                summary = _safe_summary(backend)
+                glib_mod.idle_add(_apply_summary, summary)
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     switch_item = gtk_mod.MenuItem(label="Switch Microphone")
     switch_item.connect("activate", on_switch_mic)
@@ -185,11 +200,14 @@ def main(
             )
             indicator.set_status(indicator_mod.IndicatorStatus.ACTIVE)
 
-            def quit_tray() -> None:
+            def quit_tray() -> bool:
                 shutdown_event.set()
                 gtk_mod.main_quit()
+                return False
 
-            previous_sigterm = _install_sigterm_handler(quit_tray)
+            previous_sigterm = _install_sigterm_handler(
+                lambda: glib_mod.idle_add(quit_tray)
+            )
             _build_tray_menu(
                 gtk_mod=gtk_mod,
                 glib_mod=glib_mod,

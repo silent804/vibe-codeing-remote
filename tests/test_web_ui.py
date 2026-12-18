@@ -8,7 +8,8 @@ from pathlib import Path
 import tempfile
 import threading
 import unittest
-from urllib.request import urlopen
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 from g9n9n_remote.config import AppConfig, load_config
 from g9n9n_remote.control_backend import ControlBackend
@@ -75,6 +76,7 @@ def _make_backend(
     runner: FakeCommandRunner | None = None,
     devices: list[InputDeviceInfo] | None = None,
     hex_path: str | None = "/home/user/.local/bin/hex",
+    atvvoice_path: str | None = "/home/user/.local/bin/atvvoice",
 ) -> tuple[ControlBackend, FakeCommandRunner, Path, Path]:
     fake_runner = runner or FakeCommandRunner()
     fake_runner.set_result(["wpctl", "status"], stdout=SAMPLE_WPCTL_STATUS)
@@ -107,6 +109,7 @@ def _make_backend(
         env_path=env_path,
         device_lister=lambda: device_list,
         hex_finder=lambda: hex_path,
+        atvvoice_finder=lambda: atvvoice_path,
         uinput_path=str(tmp_dir),  # writable directory in temp space
     )
     return backend, fake_runner, config_path, env_path
@@ -130,6 +133,7 @@ class TestControlBackend(unittest.TestCase):
                 },
             )
             self.assertTrue(status["hex_installed"])
+            self.assertTrue(status["atvvoice_installed"])
             self.assertTrue(status["uinput_writable"])
             self.assertTrue(status["g9n9n_connected"])
 
@@ -141,6 +145,7 @@ class TestControlBackend(unittest.TestCase):
                 runner=runner,
                 devices=[],
                 hex_path=None,
+                atvvoice_path=None,
             )
             runner.set_result(["wpctl", "status"], returncode=1, stderr="pipewire down")
 
@@ -148,6 +153,7 @@ class TestControlBackend(unittest.TestCase):
             self.assertEqual(status["sources"], [])
             self.assertIn("pipewire down", status["sources_error"])
             self.assertFalse(status["hex_installed"])
+            self.assertFalse(status["atvvoice_installed"])
             self.assertFalse(status["g9n9n_connected"])
 
     def test_get_config_includes_available_actions_and_buttons(self) -> None:
@@ -156,8 +162,14 @@ class TestControlBackend(unittest.TestCase):
             cfg = backend.get_config()
 
             self.assertEqual(cfg["voice_mode"], "hold_to_talk")
-            self.assertEqual(cfg["available_actions"], sorted(ACTION_MAP.keys()))
-            self.assertEqual(cfg["available_buttons"], sorted(BUTTON_KEYCODES.keys()))
+            self.assertEqual(
+                cfg["available_actions"],
+                sorted([*ACTION_MAP.keys(), "switch_mic", "none"]),
+            )
+            self.assertEqual(
+                cfg["available_buttons"],
+                sorted([*BUTTON_KEYCODES.keys(), "back"]),
+            )
 
     def test_update_config_saves_json_writes_env_and_restarts_services(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -218,7 +230,13 @@ class TestControlBackend(unittest.TestCase):
             explicit = backend.switch_mic(node_id=47)
             self.assertTrue(explicit["ok"])
             self.assertEqual(explicit["node_id"], 47)
-            self.assertEqual(runner.calls, [("wpctl", "set-default", "47")])
+            self.assertEqual(
+                runner.calls,
+                [
+                    ("wpctl", "set-default", "47"),
+                    ("notify-send", "G9N9N Mic Switcher", "Active mic: node 47"),
+                ],
+            )
 
     def test_restart_service_validates_service_name(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -266,6 +284,8 @@ class TestWebUIHttpApi(unittest.TestCase):
             self.assertIn("text/html", content_type)
             html = body.decode("utf-8")
             self.assertIn("G9N9N Control Center", html)
+            self.assertNotIn("innerHTML", html)
+            self.assertIn("setupBanner", html)
             self.assertIn("/api/status", html)
             self.assertIn("/api/config", html)
             self.assertIn("/api/mic/switch", html)
@@ -293,9 +313,12 @@ class TestWebUIHttpApi(unittest.TestCase):
     def test_api_config_post_persists_and_rejects_invalid_payload(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             backend, runner, config_path, env_path = _make_backend(Path(tmp))
+            json_headers = {"Content-Type": "application/json"}
 
             payload = json.dumps({"gain_db": 20, "voice_mode": "toggle", "auto_reopen": True})
-            status_code, _, raw = handle_request(backend, "POST", "/api/config", payload)
+            status_code, _, raw = handle_request(
+                backend, "POST", "/api/config", payload, headers=json_headers
+            )
             self.assertEqual(status_code, 200)
             body = json.loads(raw)
             self.assertTrue(body["ok"])
@@ -307,36 +330,54 @@ class TestWebUIHttpApi(unittest.TestCase):
             )
 
             bad_status, _, bad_raw = handle_request(
-                backend, "POST", "/api/config", json.dumps({"voice_mode": "invalid"})
+                backend,
+                "POST",
+                "/api/config",
+                json.dumps({"voice_mode": "invalid"}),
+                headers=json_headers,
             )
             self.assertEqual(bad_status, 400)
             self.assertIn("error", json.loads(bad_raw))
 
-            malformed_status, _, _ = handle_request(backend, "POST", "/api/config", "{not-json")
+            malformed_status, _, _ = handle_request(
+                backend, "POST", "/api/config", "{not-json", headers=json_headers
+            )
             self.assertEqual(malformed_status, 400)
 
     def test_api_mic_switch_toggle_and_explicit_node(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             backend, runner, _, _ = _make_backend(Path(tmp))
+            json_headers = {"Content-Type": "application/json"}
 
-            status_code, _, raw = handle_request(backend, "POST", "/api/mic/switch", "")
+            status_code, _, raw = handle_request(
+                backend, "POST", "/api/mic/switch", "", headers=json_headers
+            )
             self.assertEqual(status_code, 200)
             self.assertEqual(json.loads(raw)["active"]["node_id"], 63)
 
             status_code, _, raw = handle_request(
-                backend, "POST", "/api/mic/switch", json.dumps({"node_id": 47})
+                backend,
+                "POST",
+                "/api/mic/switch",
+                json.dumps({"node_id": 47}),
+                headers=json_headers,
             )
             self.assertEqual(status_code, 200)
             self.assertEqual(json.loads(raw)["node_id"], 47)
 
             bad_status, _, _ = handle_request(
-                backend, "POST", "/api/mic/switch", json.dumps({"node_id": "abc"})
+                backend,
+                "POST",
+                "/api/mic/switch",
+                json.dumps({"node_id": "abc"}),
+                headers=json_headers,
             )
             self.assertEqual(bad_status, 400)
 
     def test_api_service_restart_and_logs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             backend, runner, _, _ = _make_backend(Path(tmp))
+            json_headers = {"Content-Type": "application/json"}
             runner.set_result(
                 [
                     "journalctl",
@@ -357,6 +398,7 @@ class TestWebUIHttpApi(unittest.TestCase):
                 "POST",
                 "/api/service/restart",
                 json.dumps({"service": "g9n9n-remote.service"}),
+                headers=json_headers,
             )
             self.assertEqual(status_code, 200)
             self.assertTrue(json.loads(raw)["ok"])
@@ -366,6 +408,7 @@ class TestWebUIHttpApi(unittest.TestCase):
                 "POST",
                 "/api/service/restart",
                 json.dumps({"service": "unknown.service"}),
+                headers=json_headers,
             )
             self.assertEqual(bad_svc, 400)
 
@@ -403,6 +446,101 @@ class TestWebUIHttpApi(unittest.TestCase):
                     self.assertEqual(resp.status, 200)
                     data = json.loads(resp.read().decode("utf-8"))
                     self.assertEqual(data["services"]["atvvoice.service"], "active")
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=2.0)
+
+    def test_post_endpoints_enforce_content_type_and_origin(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            backend, _, _, _ = _make_backend(Path(tmp))
+
+            for route, payload in (
+                ("/api/config", json.dumps({"gain_db": 5})),
+                ("/api/mic/switch", "{}"),
+                ("/api/service/restart", json.dumps({"service": "atvvoice.service"})),
+            ):
+                with self.subTest(route=route):
+                    # Missing Content-Type -> 415
+                    code, _, raw = handle_request(backend, "POST", route, payload)
+                    self.assertEqual(code, 415)
+                    self.assertIn("error", json.loads(raw))
+
+                    # Wrong Content-Type -> 415
+                    code, _, _ = handle_request(
+                        backend,
+                        "POST",
+                        route,
+                        payload,
+                        headers={"Content-Type": "text/plain"},
+                    )
+                    self.assertEqual(code, 415)
+
+                    # Evil Origin -> 403
+                    code, _, raw = handle_request(
+                        backend,
+                        "POST",
+                        route,
+                        payload,
+                        headers={
+                            "Content-Type": "application/json",
+                            "Origin": "https://evil.example",
+                        },
+                    )
+                    self.assertEqual(code, 403)
+                    self.assertIn("error", json.loads(raw))
+
+                    # Allowed loopback Origins -> 200
+                    for origin in ("http://127.0.0.1:8765", "http://localhost:3000", "http://localhost"):
+                        code, _, _ = handle_request(
+                            backend,
+                            "POST",
+                            route,
+                            payload,
+                            headers={
+                                "Content-Type": "application/json; charset=utf-8",
+                                "Origin": origin,
+                            },
+                        )
+                        self.assertEqual(code, 200)
+
+    def test_get_config_handles_corrupted_config_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            backend, _, config_path, _ = _make_backend(Path(tmp))
+            config_path.write_text("{invalid json", encoding="utf-8")
+
+            code, ctype, raw = handle_request(backend, "GET", "/api/config")
+            self.assertEqual(code, 500)
+            self.assertEqual(ctype, "application/json")
+            self.assertIn("error", json.loads(raw))
+
+    def test_server_rejects_invalid_and_oversized_content_length(self) -> None:
+        import http.client
+
+        with tempfile.TemporaryDirectory() as tmp:
+            backend, _, _, _ = _make_backend(Path(tmp))
+            server = ControlCenterServer(backend=backend, host="127.0.0.1", port=0)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            host, port = server.server_address[:2]
+            try:
+                for bad_len, expected_status in (
+                    ("abc", 400),
+                    ("-5", 400),
+                    (str(1_048_577), 413),
+                ):
+                    conn = http.client.HTTPConnection(host, port, timeout=2.0)
+                    try:
+                        conn.putrequest("POST", "/api/mic/switch")
+                        conn.putheader("Content-Type", "application/json")
+                        conn.putheader("Content-Length", bad_len)
+                        conn.endheaders()
+                        resp = conn.getresponse()
+                        self.assertEqual(resp.status, expected_status)
+                        body = json.loads(resp.read().decode("utf-8"))
+                        self.assertIn("error", body)
+                    finally:
+                        conn.close()
             finally:
                 server.shutdown()
                 server.server_close()

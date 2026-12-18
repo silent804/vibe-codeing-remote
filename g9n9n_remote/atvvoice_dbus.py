@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 import logging
+import select
 import shutil
 import subprocess
 import threading
@@ -19,21 +20,6 @@ _BUSCTL_MIC_OPEN_CMD = (
     "org.atvvoice.Daemon",
     "MicOpen",
 )
-
-_ACTIVE_STATES = ("open", "active", "start", "recording")
-_INACTIVE_STATES = ("clos", "idle", "stop")
-
-
-def parse_mic_state_changed_line(line: str) -> bool | None:
-    """Parse a gdbus monitor line for org.atvvoice.Daemon.MicStateChanged."""
-    if "MicStateChanged" not in line:
-        return None
-    lowered = line.lower()
-    if any(token in lowered for token in _ACTIVE_STATES):
-        return True
-    if any(token in lowered for token in _INACTIVE_STATES):
-        return False
-    return None
 
 
 def parse_atvvoice_journal_line(line: str) -> bool | None:
@@ -86,8 +72,13 @@ def watch_atvvoice_mic(
                 bufsize=1,
             )
             if proc.stdout is not None:
-                for line in proc.stdout:
-                    if stop_event.is_set():
+                fd = proc.stdout.fileno()
+                while not stop_event.is_set():
+                    readable, _, _ = select.select([fd], [], [], 0.2)
+                    if not readable:
+                        continue
+                    line = proc.stdout.readline()
+                    if not line:
                         break
                     state = parse_atvvoice_journal_line(line)
                     if state is not None:
@@ -96,12 +87,18 @@ def watch_atvvoice_mic(
         except OSError as exc:
             _LOGGER.warning("ATVVoice journal watcher failed: %s", exc)
         finally:
-            if proc is not None and proc.poll() is None:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=1.0)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
+            if proc is not None:
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=1.0)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                if proc.stdout is not None:
+                    try:
+                        proc.stdout.close()
+                    except OSError:
+                        pass
 
         if not stop_event.is_set():
             stop_event.wait(2.0)

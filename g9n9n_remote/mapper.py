@@ -17,6 +17,7 @@ from g9n9n_remote.keycodes import (
     KEY_LEFT,
     KEY_LEFTALT,
     KEY_LEFTCTRL,
+    KEY_LEFTMETA,
     KEY_LEFTSHIFT,
     KEY_MACRO1,
     KEY_MACRO2,
@@ -122,6 +123,89 @@ BUTTON_KEYCODES: dict[str, tuple[int, ...]] = {
     "input": (KEY_TV,),
 }
 
+_HOTKEY_MODIFIERS: dict[str, int] = {
+    "ctrl": KEY_LEFTCTRL,
+    "control": KEY_LEFTCTRL,
+    "alt": KEY_LEFTALT,
+    "shift": KEY_LEFTSHIFT,
+    "super": KEY_LEFTMETA,
+    "meta": KEY_LEFTMETA,
+    "win": KEY_LEFTMETA,
+}
+
+_HOTKEY_KEYS: dict[str, int] = {
+    "space": KEY_SPACE,
+    "tab": KEY_TAB,
+    "enter": KEY_ENTER,
+    "return": KEY_ENTER,
+    "esc": KEY_ESC,
+    "escape": KEY_ESC,
+    "up": KEY_UP,
+    "down": KEY_DOWN,
+    "left": KEY_LEFT,
+    "right": KEY_RIGHT,
+    "page_up": KEY_PAGEUP,
+    "pageup": KEY_PAGEUP,
+    "page_down": KEY_PAGEDOWN,
+    "pagedown": KEY_PAGEDOWN,
+    "a": 30,
+    "b": 48,
+    "c": KEY_C,
+    "d": 32,
+    "e": 18,
+    "f": 33,
+    "g": 34,
+    "h": 35,
+    "i": 23,
+    "j": 36,
+    "k": 37,
+    "l": 38,
+    "m": 50,
+    "n": 49,
+    "o": 24,
+    "p": 25,
+    "q": 16,
+    "r": 19,
+    "s": 31,
+    "t": 20,
+    "u": KEY_U,
+    "v": 47,
+    "w": 17,
+    "x": 45,
+    "y": 21,
+    "z": 44,
+    **{f"f{i}": 58 + i for i in range(1, 11)},
+    "f11": 87,
+    "f12": 88,
+}
+
+
+def parse_hotkey(hotkey: str) -> KeyCombo:
+    """Parse a human-readable hotkey string like 'Ctrl+Alt+Space' into a KeyCombo."""
+    if not isinstance(hotkey, str) or not hotkey.strip():
+        raise ValueError("hotkey must be a non-empty string")
+    parts = [part.strip().lower() for part in hotkey.split("+")]
+    if any(not part for part in parts):
+        raise ValueError(f"Invalid hotkey syntax: {hotkey!r}")
+
+    modifiers: list[int] = []
+    main_key: int | None = None
+    for part in parts:
+        if part in _HOTKEY_MODIFIERS:
+            mod = _HOTKEY_MODIFIERS[part]
+            if mod not in modifiers:
+                modifiers.append(mod)
+        elif part in _HOTKEY_KEYS:
+            if main_key is not None:
+                raise ValueError(f"Hotkey must have exactly one non-modifier key: {hotkey!r}")
+            main_key = _HOTKEY_KEYS[part]
+        else:
+            raise ValueError(f"Unsupported key {part!r} in hotkey {hotkey!r}")
+
+    if main_key is None:
+        raise ValueError(f"Hotkey must specify a non-modifier key: {hotkey!r}")
+    return KeyCombo(key=main_key, modifiers=tuple(modifiers))
+
 
 class KeyMapper:
     """Translates raw remote KeyEvents into virtual keyboard actions."""
@@ -162,6 +246,9 @@ class KeyMapper:
     ) -> KeyMapper:
         """Build a KeyMapper configured from an AppConfig instance."""
         key_map: dict[int, KeyMapping] = dict(DEFAULT_KEY_MAP)
+        voice_hotkey = parse_hotkey(config.hex_hotkey)
+        for voice_code in VOICE_KEY_CODES:
+            key_map[voice_code] = voice_hotkey
         switch_mic_codes: set[int] = set()
 
         for button, action in config.button_mappings.items():

@@ -1,9 +1,12 @@
+import os
+import threading
 import unittest
+from unittest.mock import MagicMock, patch
 
 from g9n9n_remote.atvvoice_dbus import (
     parse_atvvoice_journal_line,
-    parse_mic_state_changed_line,
     reopen_atvvoice_mic,
+    watch_atvvoice_mic,
 )
 from g9n9n_remote.system import CommandResult
 
@@ -23,37 +26,6 @@ class TestAtvvoiceDbus(unittest.TestCase):
         self.assertIsNone(
             parse_atvvoice_journal_line(
                 "2026-12-18T16:22:58.044819Z  INFO atvvoice::pw: PipeWire source running"
-            )
-        )
-
-    def test_parses_open_and_active_states(self) -> None:
-        self.assertTrue(
-            parse_mic_state_changed_line(
-                "/org/atvvoice/Daemon: org.atvvoice.Daemon.MicStateChanged ('open',)"
-            )
-        )
-        self.assertTrue(
-            parse_mic_state_changed_line(
-                "/org/atvvoice/Daemon: org.atvvoice.Daemon.MicStateChanged ('active',)"
-            )
-        )
-
-    def test_parses_closed_and_idle_states(self) -> None:
-        self.assertFalse(
-            parse_mic_state_changed_line(
-                "/org/atvvoice/Daemon: org.atvvoice.Daemon.MicStateChanged ('closed',)"
-            )
-        )
-        self.assertFalse(
-            parse_mic_state_changed_line(
-                "/org/atvvoice/Daemon: org.atvvoice.Daemon.MicStateChanged ('idle',)"
-            )
-        )
-
-    def test_ignores_unrelated_dbus_lines(self) -> None:
-        self.assertIsNone(
-            parse_mic_state_changed_line(
-                "/org/atvvoice/Daemon: org.freedesktop.DBus.Properties.PropertiesChanged ('org.atvvoice.Daemon',)"
             )
         )
 
@@ -81,6 +53,49 @@ class TestAtvvoiceDbus(unittest.TestCase):
                 )
             ],
         )
+
+    def test_watch_atvvoice_mic_polls_and_terminates_promptly_on_stop(self) -> None:
+        read_fd, write_fd = os.pipe()
+        stdout_file = os.fdopen(read_fd, "r", encoding="utf-8", buffering=1)
+        events: list[bool] = []
+        stop_event = threading.Event()
+
+        fake_proc = MagicMock()
+        fake_proc.stdout = stdout_file
+        fake_proc.poll.return_value = None
+
+        def terminate_side_effect() -> None:
+            fake_proc.poll.return_value = -15
+
+        fake_proc.terminate.side_effect = terminate_side_effect
+
+        with (
+            patch("g9n9n_remote.atvvoice_dbus.shutil.which", return_value="/usr/bin/journalctl"),
+            patch("g9n9n_remote.atvvoice_dbus.subprocess.Popen", return_value=fake_proc),
+        ):
+            worker = threading.Thread(
+                target=watch_atvvoice_mic,
+                args=(events.append, stop_event),
+                daemon=True,
+            )
+            worker.start()
+            os.write(write_fd, b"INFO atvvoice::atvv: AUDIO_START\n")
+            # Wait briefly for line to be processed, then stop while pipe is still open
+            deadline = threading.Event()
+            deadline.wait(0.15)
+            stop_event.set()
+            worker.join(timeout=1.5)
+            is_still_alive = worker.is_alive()
+
+        try:
+            os.close(write_fd)
+        except OSError:
+            pass
+        stdout_file.close()
+
+        self.assertFalse(is_still_alive, "watch_atvvoice_mic should exit promptly on stop_event")
+        self.assertEqual(events, [True])
+        fake_proc.terminate.assert_called_once()
 
 
 if __name__ == "__main__":

@@ -6,6 +6,8 @@ from collections.abc import Callable
 from dataclasses import asdict
 import os
 from pathlib import Path
+import shutil
+import threading
 from typing import Any
 
 from g9n9n_remote.__main__ import find_hex_binary
@@ -38,6 +40,16 @@ def _validate_service(service: str) -> str:
     return service
 
 
+def _find_atvvoice_binary() -> str | None:
+    which_atv = shutil.which("atvvoice")
+    if which_atv:
+        return which_atv
+    local_atv = os.path.expanduser("~/.local/bin/atvvoice")
+    if os.path.isfile(local_atv) and os.access(local_atv, os.X_OK):
+        return local_atv
+    return None
+
+
 class ControlBackend:
     """Coordinates status checks, config persistence, mic switching, and systemd actions."""
 
@@ -49,6 +61,7 @@ class ControlBackend:
         *,
         device_lister: Callable[[], list[InputDeviceInfo]] | None = None,
         hex_finder: Callable[[], str | None] | None = None,
+        atvvoice_finder: Callable[[], str | None] | None = None,
         uinput_path: str = "/dev/uinput",
     ) -> None:
         self.runner = runner
@@ -56,7 +69,9 @@ class ControlBackend:
         self.env_path = Path(env_path)
         self._device_lister = device_lister or list_evdev_devices
         self._hex_finder = hex_finder or find_hex_binary
+        self._atvvoice_finder = atvvoice_finder or _find_atvvoice_binary
         self._uinput_path = uinput_path
+        self._config_lock = threading.Lock()
 
     def get_status(self) -> dict[str, Any]:
         """Return PipeWire sources, systemd service states, and hardware diagnostics."""
@@ -76,6 +91,7 @@ class ControlBackend:
             services[service] = state
 
         hex_installed = bool(self._hex_finder())
+        atvvoice_installed = bool(self._atvvoice_finder())
         uinput_writable = os.access(self._uinput_path, os.W_OK)
 
         g9n9n_connected = False
@@ -88,6 +104,7 @@ class ControlBackend:
             "sources": sources,
             "services": services,
             "hex_installed": hex_installed,
+            "atvvoice_installed": atvvoice_installed,
             "uinput_writable": uinput_writable,
             "g9n9n_connected": g9n9n_connected,
         }
@@ -99,8 +116,8 @@ class ControlBackend:
         """Load AppConfig and include available button and action choices for the UI."""
         config = load_config(self.config_path)
         data = asdict(config)
-        data["available_actions"] = sorted(ACTION_MAP.keys())
-        data["available_buttons"] = sorted(BUTTON_KEYCODES.keys())
+        data["available_actions"] = sorted([*ACTION_MAP.keys(), "switch_mic", "none"])
+        data["available_buttons"] = sorted([*BUTTON_KEYCODES.keys(), "back"])
         return data
 
     def update_config(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -108,12 +125,13 @@ class ControlBackend:
         if not isinstance(payload, dict):
             raise TypeError(f"payload must be a dict, got {type(payload).__name__}")
 
-        current = load_config(self.config_path).to_dict()
-        merged = {**current, **payload}
-        config = AppConfig.from_dict(merged)
+        with self._config_lock:
+            current = load_config(self.config_path).to_dict()
+            merged = {**current, **payload}
+            config = AppConfig.from_dict(merged)
 
-        save_config(config, self.config_path)
-        write_atvvoice_env(config, self.env_path)
+            save_config(config, self.config_path)
+            write_atvvoice_env(config, self.env_path)
 
         restarted: dict[str, bool] = {}
         for service in MANAGED_SERVICES:
@@ -135,6 +153,7 @@ class ControlBackend:
         if isinstance(node_id, bool) or not isinstance(node_id, int):
             raise TypeError(f"node_id must be an int, got {type(node_id).__name__}")
         set_default_source(self.runner, node_id)
+        self.runner.run(["notify-send", "G9N9N Mic Switcher", f"Active mic: node {node_id}"])
         return {"ok": True, "node_id": node_id}
 
     def restart_service(self, service: str) -> dict[str, Any]:

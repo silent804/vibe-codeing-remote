@@ -4,14 +4,22 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 import json
+import os
 from pathlib import Path
+import re
+import tempfile
 from typing import Any
+
+from g9n9n_remote.mapper import ACTION_MAP, BUTTON_KEYCODES
 
 DEFAULT_CONFIG_PATH = Path.home() / ".config" / "g9n9n-remote" / "config.json"
 DEFAULT_ATVVOICE_ENV_PATH = Path.home() / ".config" / "atvvoice" / "env"
 
 VALID_VOICE_MODES = ("hold_to_talk", "toggle")
 VALID_HEX_MODES = ("auto", "cli", "hotkey")
+_MAC_RE = re.compile(r"^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$")
+VALID_BUTTONS = frozenset(BUTTON_KEYCODES) | {"back"}
+VALID_ACTIONS = frozenset(ACTION_MAP) | {"switch_mic", "none"}
 
 DEFAULT_BUTTON_MAPPINGS: dict[str, str] = {
     "up": "up",
@@ -73,6 +81,10 @@ class AppConfig:
         self.mac = self.mac.strip()
         if "\n" in self.mac or "\r" in self.mac:
             raise ValueError("mac must not contain newlines")
+        if self.mac and not _MAC_RE.match(self.mac):
+            raise ValueError(
+                f"mac must be empty or a valid colon-separated MAC address, got {self.mac!r}"
+            )
 
         self.gain_db = _require_int(self.gain_db, "gain_db")
         self.frame_timeout_s = _require_int(
@@ -108,6 +120,10 @@ class AppConfig:
         for key, action in self.button_mappings.items():
             if not isinstance(key, str) or not isinstance(action, str):
                 raise TypeError("button_mappings keys and values must be strings")
+            if key not in VALID_BUTTONS:
+                raise ValueError(f"Unknown button {key!r} in button_mappings")
+            if action not in VALID_ACTIONS:
+                raise ValueError(f"Unknown action {action!r} for button {key!r}")
             merged[key] = action
         self.button_mappings = merged
 
@@ -148,21 +164,40 @@ def load_config(path: Path | str | None = None) -> AppConfig:
     return AppConfig.from_dict(data)
 
 
+def _atomic_write_text(target: Path, content: str) -> Path:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=target.parent,
+            delete=False,
+        ) as handle:
+            tmp_path = handle.name
+            handle.write(content)
+            handle.flush()
+        os.replace(tmp_path, target)
+    except Exception:
+        if tmp_path is not None:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+        raise
+    return target
+
+
 def save_config(config: AppConfig, path: Path | str | None = None) -> Path:
     """Persist AppConfig as formatted JSON and return the written path."""
     target = Path(path).expanduser() if path is not None else DEFAULT_CONFIG_PATH
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(
-        json.dumps(config.to_dict(), indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
-    return target
+    content = json.dumps(config.to_dict(), indent=2, ensure_ascii=False) + "\n"
+    return _atomic_write_text(target, content)
 
 
 def write_atvvoice_env(config: AppConfig, path: Path | str | None = None) -> Path:
     """Write systemd EnvironmentFile for atvvoice.service and return the written path."""
     target = Path(path).expanduser() if path is not None else DEFAULT_ATVVOICE_ENV_PATH
-    target.parent.mkdir(parents=True, exist_ok=True)
 
     args: list[str] = []
     if config.mac:
@@ -186,5 +221,4 @@ def write_atvvoice_env(config: AppConfig, path: Path | str | None = None) -> Pat
         f"G9N9N_KEEP_ALIVE={config.keep_alive_s}",
         f"ATVVOICE_ARGS={' '.join(args)}",
     ]
-    target.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return target
+    return _atomic_write_text(target, "\n".join(lines) + "\n")

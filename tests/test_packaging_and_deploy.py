@@ -47,7 +47,12 @@ class TestPackagingAndDeploy(unittest.TestCase):
         atv_text = atvvoice_service.read_text(encoding="utf-8")
         for section in ("[Unit]", "[Service]", "[Install]"):
             self.assertIn(section, atv_text)
-        self.assertIn("70:4f:08:22:19:86", atv_text)
+        self.assertNotIn("70:4f:08:22:19:86", atv_text)
+        self.assertIn('Environment="G9N9N_MAC="', atv_text)
+        self.assertIn(
+            'Environment="ATVVOICE_ARGS=--frame-timeout 0 --gain 0 --keep-alive 10"',
+            atv_text,
+        )
         self.assertIn("EnvironmentFile=-%h/.config/atvvoice/env", atv_text)
         self.assertIn("$ATVVOICE_ARGS", atv_text)
 
@@ -99,11 +104,13 @@ class TestPackagingAndDeploy(unittest.TestCase):
         )
         text = uninstall_script.read_text(encoding="utf-8")
         self.assertIn("set -euo pipefail", text)
+        self.assertNotIn("g9n9n-remote*", text)
         for expected in (
             "g9n9n-remote.service",
             "atvvoice.service",
             "g9n9n-remote-ui.desktop",
-            "g9n9n-remote*",
+            '"$LOCAL_BIN_DIR/g9n9n-remote"',
+            '"$LOCAL_BIN_DIR/g9n9n-remote-ui"',
             "venv",
             "/etc/udev/rules.d/60-g9n9n-remote.rules",
         ):

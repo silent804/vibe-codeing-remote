@@ -1,3 +1,4 @@
+import threading
 import unittest
 
 from g9n9n_remote.voice_controller import VoiceController
@@ -251,6 +252,50 @@ class TestVoiceController(unittest.TestCase):
         self.assertFalse(vc.session_active)
         self.assertEqual(dictation_events, [True, False, True, False])
         self.assertEqual(reopen_calls, 1)
+
+    def test_callbacks_are_invoked_without_holding_lock(self) -> None:
+        lock_held_during_callback: list[tuple[str, bool]] = []
+        vc: VoiceController | None = None
+
+        def check_lock_free(name: str) -> None:
+            assert vc is not None
+            acquired_in_other_thread = False
+
+            def probe() -> None:
+                nonlocal acquired_in_other_thread
+                if vc._lock.acquire(blocking=False):
+                    acquired_in_other_thread = True
+                    vc._lock.release()
+
+            t = threading.Thread(target=probe)
+            t.start()
+            t.join(timeout=1.0)
+            lock_held_during_callback.append((name, not acquired_in_other_thread))
+
+        vc = VoiceController(
+            voice_mode="hold_to_talk",
+            auto_reopen=True,
+            max_recording_s=10.0,
+            on_dictation=lambda active: check_lock_free(f"dictation:{active}"),
+            on_reopen_mic=lambda: check_lock_free("reopen"),
+        )
+
+        vc.handle_button_press(now=1.0)
+        vc.handle_atvvoice_state(False, now=2.0)
+        vc.handle_button_release(now=3.0)
+        vc.handle_button_press(now=10.0)
+        vc.tick(20.0)
+
+        self.assertEqual(
+            lock_held_during_callback,
+            [
+                ("dictation:True", False),
+                ("dictation:False", False),
+                ("reopen", False),
+                ("dictation:True", False),
+                ("dictation:False", False),
+            ],
+        )
 
 
 if __name__ == "__main__":

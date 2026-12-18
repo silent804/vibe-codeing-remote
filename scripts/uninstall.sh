@@ -28,7 +28,7 @@ info "Removing desktop launcher..."
 rm -f "$APPLICATIONS_DIR/g9n9n-remote-ui.desktop"
 
 info "Removing binaries in $LOCAL_BIN_DIR..."
-rm -f "$LOCAL_BIN_DIR"/g9n9n-remote*
+rm -f "$LOCAL_BIN_DIR/g9n9n-remote" "$LOCAL_BIN_DIR/g9n9n-remote-ui"
 
 if command -v pipx >/dev/null 2>&1; then
     pipx uninstall g9n9n-remote >/dev/null 2>&1 || true

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import re
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -13,6 +15,8 @@ from g9n9n_remote.system import SubprocessCommandRunner
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
+MAX_CONTENT_LENGTH = 1_048_576
+_ALLOWED_ORIGIN_RE = re.compile(r"^http://(?:127\.0\.0\.1|localhost)(?::\d{1,5})?$")
 
 _KNOWN_PATHS = frozenset(
     {
@@ -191,6 +195,15 @@ _HTML_PAGE = """<!DOCTYPE html>
   </header>
 
   <main>
+    <section class="card wide" id="setupBanner" style="display:none; border-color: var(--warn);">
+      <h2 style="color: var(--warn);">First-Run Setup Required</h2>
+      <p style="margin:0;">
+        <strong>ATVVoice</strong> was not found on this machine. Run
+        <code>./scripts/install-atvvoice.sh</code> (or install <code>atvvoice</code> into
+        <code>~/.local/bin/atvvoice</code>), then restart <code>atvvoice.service</code>.
+      </p>
+    </section>
+
     <section class="card">
       <h2>
         PipeWire Mic Switcher
@@ -249,8 +262,8 @@ _HTML_PAGE = """<!DOCTYPE html>
     <section class="card wide">
       <h2>Diagnostics &amp; Service Logs</h2>
       <div class="toolbar">
-        <button type="button" class="secondary" onclick="restartService('atvvoice.service')">Restart ATVVoice</button>
-        <button type="button" class="secondary" onclick="restartService('g9n9n-remote.service')">Restart Key Mapper</button>
+        <button type="button" class="secondary" id="restartAtvvoiceBtn">Restart ATVVoice</button>
+        <button type="button" class="secondary" id="restartMapperBtn">Restart Key Mapper</button>
         <select id="logService" style="width:auto;margin:0;">
           <option value="g9n9n-remote.service">g9n9n-remote.service</option>
           <option value="atvvoice.service">atvvoice.service</option>
@@ -284,16 +297,23 @@ _HTML_PAGE = """<!DOCTYPE html>
     }
 
     function renderBadges(status) {
+      const services = status.services || {};
       const badges = [
-        ["G9N9N", status.g9n9n_connected],
-        ["ATVVoice: " + (status.services["atvvoice.service"] || "unknown"), status.services["atvvoice.service"] === "active"],
-        ["Key Mapper: " + (status.services["g9n9n-remote.service"] || "unknown"), status.services["g9n9n-remote.service"] === "active"],
-        ["Hex", status.hex_installed],
-        ["/dev/uinput", status.uinput_writable],
+        ["G9N9N", Boolean(status.g9n9n_connected)],
+        ["ATVVoice Binary", Boolean(status.atvvoice_installed)],
+        ["ATVVoice: " + (services["atvvoice.service"] || "unknown"), services["atvvoice.service"] === "active"],
+        ["Key Mapper: " + (services["g9n9n-remote.service"] || "unknown"), services["g9n9n-remote.service"] === "active"],
+        ["Hex", Boolean(status.hex_installed)],
+        ["/dev/uinput", Boolean(status.uinput_writable)],
       ];
-      document.getElementById("statusBadges").innerHTML = badges
-        .map(([label, ok]) => `<span class="badge ${ok ? "ok" : "err"}">${label}</span>`)
-        .join("");
+      const container = document.getElementById("statusBadges");
+      const nodes = badges.map(([label, ok]) => {
+        const span = document.createElement("span");
+        span.className = "badge " + (ok ? "ok" : "err");
+        span.textContent = label;
+        return span;
+      });
+      container.replaceChildren(...nodes);
     }
 
     function renderSources(status) {
@@ -302,21 +322,42 @@ _HTML_PAGE = """<!DOCTYPE html>
         container.textContent = status.sources_error;
         return;
       }
-      if (!status.sources.length) {
+      if (!status.sources || !status.sources.length) {
         container.textContent = "No PipeWire audio sources found.";
         return;
       }
-      container.innerHTML = status.sources.map(src => `
-        <div class="source-item ${src.is_default ? "active" : ""}">
-          <span>${src.is_default ? "● " : ""}${src.name} <small style="color:var(--muted)">(#${src.node_id})</small></span>
-          <button type="button" class="secondary" onclick="switchMic(${src.node_id})">Set Default</button>
-        </div>
-      `).join("");
+      const nodes = status.sources.map(src => {
+        const item = document.createElement("div");
+        item.className = "source-item" + (src.is_default ? " active" : "");
+
+        const label = document.createElement("span");
+        if (src.is_default) {
+          label.appendChild(document.createTextNode("● "));
+        }
+        label.appendChild(document.createTextNode(String(src.name) + " "));
+
+        const nodeTag = document.createElement("small");
+        nodeTag.style.color = "var(--muted)";
+        nodeTag.textContent = "(#" + String(src.node_id) + ")";
+        label.appendChild(nodeTag);
+
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "secondary";
+        btn.textContent = "Set Default";
+        btn.addEventListener("click", () => switchMic(src.node_id));
+
+        item.appendChild(label);
+        item.appendChild(btn);
+        return item;
+      });
+      container.replaceChildren(...nodes);
     }
 
     async function loadStatus() {
       try {
         const status = await api("/api/status");
+        document.getElementById("setupBanner").style.display = status.atvvoice_installed ? "none" : "block";
         renderBadges(status);
         renderSources(status);
       } catch (err) {
@@ -327,15 +368,37 @@ _HTML_PAGE = """<!DOCTYPE html>
     function renderMappings(cfg) {
       const grid = document.getElementById("mappingsGrid");
       const actions = cfg.available_actions || [];
-      const buttons = Object.keys(cfg.button_mappings || {});
-      grid.innerHTML = buttons.map(btn => {
-        const current = cfg.button_mappings[btn];
+      const mappings = cfg.button_mappings || {};
+      const buttons = Object.keys(mappings);
+      const nodes = buttons.map(btn => {
+        const current = mappings[btn];
         const opts = Array.from(new Set([...actions, current])).sort();
-        const optionsHtml = opts.map(act =>
-          `<option value="${act}" ${act === current ? "selected" : ""}>${act}</option>`
-        ).join("");
-        return `<div><label for="map_${btn}">${btn}</label><select id="map_${btn}" data-btn="${btn}">${optionsHtml}</select></div>`;
-      }).join("");
+
+        const wrapper = document.createElement("div");
+        const label = document.createElement("label");
+        const selectId = "map_" + btn;
+        label.htmlFor = selectId;
+        label.textContent = btn;
+
+        const select = document.createElement("select");
+        select.id = selectId;
+        select.dataset.btn = btn;
+
+        for (const act of opts) {
+          const option = document.createElement("option");
+          option.value = act;
+          option.textContent = act;
+          if (act === current) {
+            option.selected = true;
+          }
+          select.appendChild(option);
+        }
+
+        wrapper.appendChild(label);
+        wrapper.appendChild(select);
+        return wrapper;
+      });
+      grid.replaceChildren(...nodes);
     }
 
     async function loadConfig() {
@@ -425,6 +488,8 @@ _HTML_PAGE = """<!DOCTYPE html>
 
     document.getElementById("toggleMicBtn").addEventListener("click", () => switchMic(null));
     document.getElementById("saveConfigBtn").addEventListener("click", saveConfig);
+    document.getElementById("restartAtvvoiceBtn").addEventListener("click", () => restartService("atvvoice.service"));
+    document.getElementById("restartMapperBtn").addEventListener("click", () => restartService("g9n9n-remote.service"));
     document.getElementById("refreshLogsBtn").addEventListener("click", loadLogs);
 
     loadStatus();
@@ -458,11 +523,26 @@ def _parse_json_body(raw_body: bytes | str | None, *, allow_empty: bool = False)
     return parsed
 
 
+def _validate_post_headers(
+    headers: Mapping[str, str] | None,
+) -> tuple[int, str, bytes] | None:
+    norm = {k.lower(): v for k, v in headers.items()} if headers else {}
+    content_type = norm.get("content-type", "").strip().lower()
+    if not content_type.startswith("application/json"):
+        return _json_response(415, {"error": "Content-Type must be application/json"})
+    if "origin" in norm:
+        origin = norm["origin"].strip()
+        if not _ALLOWED_ORIGIN_RE.match(origin):
+            return _json_response(403, {"error": f"Forbidden Origin: {origin}"})
+    return None
+
+
 def handle_request(
     backend: ControlBackend,
     method: str,
     path: str,
     body: bytes | str | None = None,
+    headers: Mapping[str, str] | None = None,
 ) -> tuple[int, str, bytes]:
     """Route an HTTP request to ControlBackend and return (status, content_type, body)."""
     parsed_url = urlsplit(path)
@@ -483,8 +563,14 @@ def handle_request(
 
     if route == "/api/config":
         if method == "GET":
-            return _json_response(200, backend.get_config())
+            try:
+                return _json_response(200, backend.get_config())
+            except (json.JSONDecodeError, ValueError, TypeError) as exc:
+                return _json_response(500, {"error": f"Invalid configuration: {exc}"})
         if method == "POST":
+            header_err = _validate_post_headers(headers)
+            if header_err is not None:
+                return header_err
             try:
                 payload = _parse_json_body(body)
                 return _json_response(200, backend.update_config(payload))
@@ -495,6 +581,9 @@ def handle_request(
     if route == "/api/mic/switch":
         if method != "POST":
             return _json_response(405, {"error": "Method not allowed"})
+        header_err = _validate_post_headers(headers)
+        if header_err is not None:
+            return header_err
         try:
             payload = _parse_json_body(body, allow_empty=True)
             node_id = payload.get("node_id")
@@ -507,6 +596,9 @@ def handle_request(
     if route == "/api/service/restart":
         if method != "POST":
             return _json_response(405, {"error": "Method not allowed"})
+        header_err = _validate_post_headers(headers)
+        if header_err is not None:
+            return header_err
         try:
             payload = _parse_json_body(body)
             service = payload.get("service")
@@ -543,17 +635,34 @@ class _ControlCenterHandler(BaseHTTPRequestHandler):
 
     server: ControlCenterServer
 
-    def _dispatch(self, method: str) -> None:
-        length = int(self.headers.get("Content-Length", "0") or 0)
-        body = self.rfile.read(length) if length > 0 else None
-        status, content_type, response_bytes = handle_request(
-            self.server.backend, method, self.path, body
-        )
+    def _write_response(self, status: int, content_type: str, response_bytes: bytes) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(response_bytes)))
         self.end_headers()
         self.wfile.write(response_bytes)
+
+    def _dispatch(self, method: str) -> None:
+        raw_length = self.headers.get("Content-Length")
+        length = 0
+        if raw_length is not None and raw_length.strip() != "":
+            try:
+                length = int(raw_length)
+            except ValueError:
+                self._write_response(*_json_response(400, {"error": "Invalid Content-Length header"}))
+                return
+            if length < 0:
+                self._write_response(*_json_response(400, {"error": "Content-Length must be non-negative"}))
+                return
+            if length > MAX_CONTENT_LENGTH:
+                self._write_response(*_json_response(413, {"error": "Request body too large"}))
+                return
+
+        body = self.rfile.read(length) if length > 0 else None
+        status, content_type, response_bytes = handle_request(
+            self.server.backend, method, self.path, body, headers=self.headers
+        )
+        self._write_response(status, content_type, response_bytes)
 
     def do_GET(self) -> None:
         self._dispatch("GET")

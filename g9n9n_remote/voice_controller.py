@@ -75,61 +75,71 @@ class VoiceController:
 
     def handle_button_press(self, now: float | None = None) -> None:
         """Handle physical voice button press."""
+        dictation_event: bool | None = None
         with self._lock:
             ts = self._clock() if now is None else now
             if self._voice_mode == "toggle":
-                self.handle_button_toggle(now=ts)
-                return
-            self._button_held = True
-            self._start_dictation(ts)
+                dictation_event = self._toggle_locked(ts)
+            else:
+                self._button_held = True
+                dictation_event = self._start_dictation(ts)
+        if dictation_event is not None:
+            self._on_dictation(dictation_event)
 
     def handle_button_release(self, now: float | None = None) -> None:
         """Handle physical voice button release."""
+        dictation_event: bool | None = None
         with self._lock:
             if self._voice_mode == "toggle":
                 return
             self._button_held = False
-            self._end_session()
+            dictation_event = self._end_session()
+        if dictation_event is not None:
+            self._on_dictation(dictation_event)
 
     def handle_button_toggle(self, now: float | None = None) -> None:
         """Toggle an active voice dictation session."""
+        dictation_event: bool | None = None
         with self._lock:
             ts = self._clock() if now is None else now
             if self._voice_mode == "hold_to_talk":
                 if self._session_active:
-                    self.handle_button_release(now=ts)
+                    self._button_held = False
+                    dictation_event = self._end_session()
                 else:
-                    self.handle_button_press(now=ts)
-                return
-
-            if self._session_active:
-                self._end_session()
+                    self._button_held = True
+                    dictation_event = self._start_dictation(ts)
             else:
-                self._start_dictation(ts)
+                dictation_event = self._toggle_locked(ts)
+        if dictation_event is not None:
+            self._on_dictation(dictation_event)
 
     def handle_atvvoice_state(self, active: bool, now: float | None = None) -> None:
         """Handle ATVVoice AUDIO_START (True) or AUDIO_STOP (False) transitions."""
+        dictation_event: bool | None = None
+        should_reopen = False
         with self._lock:
             ts = self._clock() if now is None else now
             if active:
-                self._start_dictation(ts)
-                return
-
-            if not self._session_active:
-                self._stop_dictation()
-                return
-
-            should_reopen = self._auto_reopen and (
-                self._voice_mode == "toggle" or self._button_held is not False
-            )
-            if should_reopen:
-                self._stop_dictation()
-                self._on_reopen_mic()
+                dictation_event = self._start_dictation(ts)
+            elif not self._session_active:
+                dictation_event = self._stop_dictation()
             else:
-                self._end_session()
+                should_reopen = self._auto_reopen and (
+                    self._voice_mode == "toggle" or self._button_held is not False
+                )
+                if should_reopen:
+                    dictation_event = self._stop_dictation()
+                else:
+                    dictation_event = self._end_session()
+        if dictation_event is not None:
+            self._on_dictation(dictation_event)
+        if should_reopen:
+            self._on_reopen_mic()
 
     def tick(self, now: float | None = None) -> None:
         """Enforce max_recording_s limit when a session is active."""
+        dictation_event: bool | None = None
         with self._lock:
             if (
                 not self._session_active
@@ -141,22 +151,31 @@ class VoiceController:
             if (ts - self._started_at) >= self._max_recording_s:
                 if self._voice_mode == "hold_to_talk":
                     self._button_held = False
-                self._end_session()
+                dictation_event = self._end_session()
+        if dictation_event is not None:
+            self._on_dictation(dictation_event)
 
-    def _start_dictation(self, now: float) -> None:
+    def _toggle_locked(self, now: float) -> bool | None:
+        if self._session_active:
+            return self._end_session()
+        return self._start_dictation(now)
+
+    def _start_dictation(self, now: float) -> bool | None:
         if not self._session_active:
             self._session_active = True
             self._started_at = now
         if not self._dictating:
             self._dictating = True
-            self._on_dictation(True)
+            return True
+        return None
 
-    def _stop_dictation(self) -> None:
+    def _stop_dictation(self) -> bool | None:
         if self._dictating:
             self._dictating = False
-            self._on_dictation(False)
+            return False
+        return None
 
-    def _end_session(self) -> None:
+    def _end_session(self) -> bool | None:
         self._session_active = False
         self._started_at = None
-        self._stop_dictation()
+        return self._stop_dictation()

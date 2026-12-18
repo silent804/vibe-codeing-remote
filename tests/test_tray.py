@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import configparser
 from pathlib import Path
+import signal
 import sys
 import threading
+import time
 import tomllib
 import types
 import unittest
@@ -118,14 +120,22 @@ def _make_fake_gi(*, with_ayatana: bool = True):
     )
 
     timeouts: list[tuple[int, object]] = []
+    idle_calls: list[tuple[object, tuple[object, ...]]] = []
 
     def timeout_add_seconds(interval: int, callback) -> int:
         timeouts.append((interval, callback))
         return len(timeouts)
 
+    def idle_add(callback, *args) -> int:
+        idle_calls.append((callback, args))
+        callback(*args)
+        return len(idle_calls)
+
     fake_glib = types.SimpleNamespace(
         timeout_add_seconds=timeout_add_seconds,
+        idle_add=idle_add,
         timeouts=timeouts,
+        idle_calls=idle_calls,
     )
 
     indicator_instance = MagicMock()
@@ -249,12 +259,17 @@ class TestTrayLauncherAndFallback(unittest.TestCase):
         opened_urls: list[str] = []
 
         def run_gtk_main() -> None:
-            # Verify periodic refresh callback works
+            # Verify periodic refresh callback works asynchronously via GLib.idle_add
             self.assertEqual(len(fake_glib.timeouts), 1)
             interval, refresh_cb = fake_glib.timeouts[0]
             self.assertEqual(interval, 5)
             fake_backend.status["g9n9n_connected"] = False
             self.assertTrue(refresh_cb())
+
+            deadline = time.monotonic() + 1.0
+            while len(fake_glib.idle_calls) < 1 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertGreaterEqual(len(fake_glib.idle_calls), 1)
 
             menu = indicator.set_menu.call_args[0][0]
             labels = [item.get_label() for item in menu.items]
@@ -263,11 +278,21 @@ class TestTrayLauncherAndFallback(unittest.TestCase):
 
             switch_item = next(i for i in menu.items if i.get_label() == "Switch Microphone")
             switch_item.activate()
+            deadline = time.monotonic() + 1.0
+            while fake_backend.switch_calls < 1 and time.monotonic() < deadline:
+                time.sleep(0.01)
             self.assertEqual(fake_backend.switch_calls, 1)
 
             open_item = next(i for i in menu.items if i.get_label() == "Open Control Center")
             open_item.activate()
             self.assertEqual(opened_urls, ["http://127.0.0.1:8765"])
+
+            # Verify SIGTERM handler schedules quit_tray via GLib.idle_add
+            sigterm_handler = signal.getsignal(signal.SIGTERM)
+            self.assertTrue(callable(sigterm_handler))
+            idle_before = len(fake_glib.idle_calls)
+            sigterm_handler(signal.SIGTERM, None)
+            self.assertGreater(len(fake_glib.idle_calls), idle_before)
 
             quit_item = next(i for i in menu.items if i.get_label() == "Quit")
             quit_item.activate()
@@ -283,7 +308,7 @@ class TestTrayLauncherAndFallback(unittest.TestCase):
             )
 
         self.assertEqual(exit_code, 0)
-        fake_gtk.main_quit.assert_called_once()
+        self.assertGreaterEqual(fake_gtk.main_quit.call_count, 1)
         self.assertTrue(fake_server.shutdown_called)
         self.assertTrue(fake_server.closed)
 

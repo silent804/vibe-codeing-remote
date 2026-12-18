@@ -495,6 +495,33 @@ class TestKeyMapper(unittest.TestCase):
         self.assertEqual(switch_calls, ["switched"])
         self.assertEqual(self.sink.events_by_syn, [])
 
+    def test_from_config_parses_custom_hex_hotkey(self) -> None:
+        from g9n9n_remote.config import AppConfig
+        from g9n9n_remote.keycodes import KEY_ASSISTANT
+
+        mapper = KeyMapper.from_config(
+            self.sink,
+            AppConfig(hex_hotkey="Ctrl+Shift+U"),
+        )
+        mapper.handle_event(KeyEvent(code=KEY_ASSISTANT, value=KEY_STATE_PRESS))
+        mapper.handle_event(KeyEvent(code=KEY_ASSISTANT, value=KEY_STATE_RELEASE))
+
+        self.assertEqual(
+            self.sink.events_by_syn,
+            [
+                [
+                    (KEY_LEFTCTRL, KEY_STATE_PRESS),
+                    (KEY_LEFTSHIFT, KEY_STATE_PRESS),
+                    (KEY_U, KEY_STATE_PRESS),
+                ],
+                [
+                    (KEY_U, KEY_STATE_RELEASE),
+                    (KEY_LEFTSHIFT, KEY_STATE_RELEASE),
+                    (KEY_LEFTCTRL, KEY_STATE_RELEASE),
+                ],
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

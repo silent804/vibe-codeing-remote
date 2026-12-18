@@ -107,6 +107,21 @@ class TestAppConfig(unittest.TestCase):
             AppConfig(max_recording_s=-1)
         with self.assertRaises(TypeError):
             AppConfig(gain_db=True)  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            AppConfig(mac="not-a-mac")
+        with self.assertRaises(ValueError):
+            AppConfig(mac="AA:BB:CC:DD:EE:GG")
+        with self.assertRaises(ValueError):
+            AppConfig(mac="AA:BB:CC:DD:EE")
+        with self.assertRaises(ValueError):
+            AppConfig(button_mappings={"unknown_button": "esc"})
+        with self.assertRaises(ValueError):
+            AppConfig(button_mappings={"mute": "unknown_action"})
+
+        # Valid edge cases: back button and switch_mic/none actions
+        cfg = AppConfig(button_mappings={"back": "none", "mute": "switch_mic"})
+        self.assertEqual(cfg.button_mappings["back"], "none")
+        self.assertEqual(cfg.button_mappings["mute"], "switch_mic")
 
     def test_write_atvvoice_env_with_mac(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -141,6 +156,23 @@ class TestAppConfig(unittest.TestCase):
                 content,
             )
             self.assertNotIn("--device", content)
+
+    def test_save_config_and_write_env_use_atomic_replace_without_leftover_tmp(self) -> None:
+        from unittest.mock import patch
+        import os
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            cfg = AppConfig(mac="AA:BB:CC:DD:EE:FF")
+            config_path = tmp / "config.json"
+            env_path = tmp / "env"
+
+            with patch("g9n9n_remote.config.os.replace", wraps=os.replace) as mock_replace:
+                save_config(cfg, config_path)
+                write_atvvoice_env(cfg, env_path)
+
+            self.assertEqual(mock_replace.call_count, 2)
+            self.assertEqual(sorted(p.name for p in tmp.iterdir()), ["config.json", "env"])
 
 
 if __name__ == "__main__":

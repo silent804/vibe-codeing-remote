@@ -189,6 +189,18 @@ class PaletteController:
         self._notify_state_change(snap)
         return active
 
+    def set_tab(self, tab: str) -> str:
+        """Switch directly to a specific palette tab ('pinned', 'recent', or 'all')."""
+        if tab not in PALETTE_TABS:
+            allowed = ", ".join(PALETTE_TABS)
+            raise ValueError(f"Unsupported palette tab {tab!r}; expected one of: {allowed}")
+        with self._lock:
+            self._active_tab = tab
+            self._selected_index = 0
+            snap = self._snapshot_locked()
+        self._notify_state_change(snap)
+        return tab
+
     def move_up(self) -> int:
         """Move selection cursor up, wrapping around non-empty lists."""
         with self._lock:

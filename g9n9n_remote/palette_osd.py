@@ -104,6 +104,7 @@ class PaletteOsdWindow:
         self._gdk = gdk_mod
         self._on_query_change = on_query_change
         self._last_state_key: tuple[Any, ...] | None = None
+        self._last_voice_capture = False
         self._suppress_entry_signal = False
 
         win = gtk_mod.Window(type=gtk_mod.WindowType.TOPLEVEL)
@@ -197,7 +198,10 @@ class PaletteOsdWindow:
         self._last_state_key = state_key
 
         if not is_open:
+            self._last_voice_capture = False
             self.window.set_accept_focus(False)
+            self.window.set_focus_on_map(False)
+            self.window.set_type_hint(self._gdk.WindowTypeHint.NOTIFICATION)
             if self._entry is not None:
                 self._suppress_entry_signal = True
                 self._entry.set_text("")
@@ -206,7 +210,18 @@ class PaletteOsdWindow:
             self.window.hide()
             return
 
+        voice_mode_changed = voice_capture != self._last_voice_capture
+        self._last_voice_capture = voice_capture
+        if voice_mode_changed:
+            # Remap as a DIALOG window so GNOME Wayland grants keyboard focus to the Entry.
+            self.window.hide()
+            self.window.set_type_hint(
+                self._gdk.WindowTypeHint.DIALOG
+                if voice_capture
+                else self._gdk.WindowTypeHint.NOTIFICATION
+            )
         self.window.set_accept_focus(voice_capture)
+        self.window.set_focus_on_map(voice_capture)
         if self._entry is not None:
             if voice_capture:
                 query = str(snapshot.get("query") or "")

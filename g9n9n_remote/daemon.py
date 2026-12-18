@@ -1,7 +1,15 @@
-"""Session runner coordinating grab, event mapping, key release, and ungrab."""
+"""Session runner and reconnect loop for the G9N9N Key Mapper Daemon."""
 
+from collections.abc import Callable, Iterable
+import logging
+import threading
+import time
+
+from g9n9n_remote.discovery import InputDeviceInfo, find_g9n9n_device
 from g9n9n_remote.events import InputDeviceSource, VirtualKeyboardSink
 from g9n9n_remote.mapper import KeyMapper
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def run_session(
@@ -24,3 +32,68 @@ def run_session(
                 source.ungrab()
             except OSError:
                 pass
+
+
+def _should_stop(
+    stop_event: threading.Event | None,
+    cycles: int,
+    max_cycles: int | None,
+) -> bool:
+    if stop_event is not None and stop_event.is_set():
+        return True
+    return max_cycles is not None and cycles >= max_cycles
+
+
+def run_daemon(
+    list_devices: Callable[[], Iterable[InputDeviceInfo]],
+    open_source: Callable[[str], InputDeviceSource],
+    sink: VirtualKeyboardSink,
+    *,
+    poll_interval: float = 1.0,
+    sleep_fn: Callable[[float], None] = time.sleep,
+    stop_event: threading.Event | None = None,
+    max_cycles: int | None = None,
+    log: logging.Logger | None = None,
+) -> None:
+    """Continuously discover G9N9N and run mapping sessions with reconnect recovery."""
+    active_logger = _LOGGER if log is None else log
+    cycles = 0
+
+    try:
+        while not _should_stop(stop_event, cycles, max_cycles):
+            cycles += 1
+            try:
+                target = find_g9n9n_device(list_devices())
+            except OSError as exc:
+                active_logger.warning("Failed to list input devices: %s", exc)
+                target = None
+
+            if target is None:
+                if _should_stop(stop_event, cycles, max_cycles):
+                    break
+                sleep_fn(poll_interval)
+                continue
+
+            source: InputDeviceSource | None = None
+            try:
+                source = open_source(target.path)
+                active_logger.info("Connected to G9N9N remote at %s", target.path)
+                run_session(source, sink)
+            except OSError as exc:
+                active_logger.warning(
+                    "G9N9N device disconnected (%s): %s; waiting to reconnect.",
+                    target.path,
+                    exc,
+                )
+            finally:
+                if source is not None:
+                    try:
+                        source.close()
+                    except OSError:
+                        pass
+
+            if _should_stop(stop_event, cycles, max_cycles):
+                break
+            sleep_fn(poll_interval)
+    except KeyboardInterrupt:
+        active_logger.info("Stopping G9N9N daemon on interrupt.")

@@ -28,7 +28,9 @@ mkdir -p \
     "$PKG_ROOT/usr/bin" \
     "$PKG_ROOT/lib/udev/rules.d" \
     "$PKG_ROOT/usr/lib/systemd/user" \
-    "$PKG_ROOT/usr/share/applications"
+    "$PKG_ROOT/usr/share/applications" \
+    "$PKG_ROOT/usr/share/icons/hicolor/scalable/apps" \
+    "$PKG_ROOT/etc/xdg/autostart"
 chmod 0755 "$PKG_ROOT/DEBIAN"
 
 cat > "$PKG_ROOT/DEBIAN/control" <<EOF
@@ -37,7 +39,7 @@ Version: $VERSION
 Section: utils
 Priority: optional
 Architecture: $ARCH
-Depends: python3, python3-evdev, python3-gi, gir1.2-ayatanaappindicator3-0.1, libnotify-bin, pipewire-bin
+Depends: python3, python3-evdev, python3-gi, gir1.2-gtk-3.0, gir1.2-ayatanaappindicator3-0.1, wl-clipboard, libnotify-bin, pipewire-bin, psmisc
 Maintainer: g9n9n-remote maintainers <maintainers@example.com>
 Description: G9N9N Chromecast Voice Remote controller and Control Center
  Evdev/UInput key mapper, PipeWire microphone switcher, GNOME tray icon,
@@ -76,6 +78,10 @@ sed 's|ExecStart=%h/.local/bin/g9n9n-remote|ExecStart=/usr/bin/g9n9n-remote|' \
 chmod 0644 "$PKG_ROOT/usr/lib/systemd/user/g9n9n-remote.service"
 install -m 0644 "$REPO_ROOT/deploy/atvvoice.service" "$PKG_ROOT/usr/lib/systemd/user/atvvoice.service"
 install -m 0644 "$REPO_ROOT/deploy/g9n9n-remote-ui.desktop" "$PKG_ROOT/usr/share/applications/g9n9n-remote-ui.desktop"
+install -m 0644 "$REPO_ROOT/g9n9n_remote/assets/g9n9n-remote.svg" "$PKG_ROOT/usr/share/icons/hicolor/scalable/apps/g9n9n-remote.svg"
+sed 's|^Exec=g9n9n-remote-ui.*|Exec=/usr/bin/g9n9n-remote-ui --no-browser|' \
+    "$REPO_ROOT/deploy/g9n9n-remote-ui.desktop" > "$PKG_ROOT/etc/xdg/autostart/g9n9n-remote-ui.desktop"
+chmod 0644 "$PKG_ROOT/etc/xdg/autostart/g9n9n-remote-ui.desktop"
 
 mkdir -p "$DIST_DIR"
 dpkg-deb --build --root-owner-group "$PKG_ROOT" "$DEB_PATH"

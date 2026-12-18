@@ -5,6 +5,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 UDEV_RULE_SRC="$REPO_ROOT/deploy/60-g9n9n-remote.rules"
 UDEV_RULE_DST="/etc/udev/rules.d/60-g9n9n-remote.rules"
 SYSTEMD_USER_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+AUTOSTART_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/autostart"
 LOCAL_BIN_DIR="$HOME/.local/bin"
 APPLICATIONS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 VENV_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/g9n9n-remote/venv"
@@ -26,6 +27,29 @@ require_cmd() {
 
 require_cmd python3
 require_cmd systemctl
+
+if command -v apt-get >/dev/null 2>&1; then
+    APT_DEPS=(
+        wl-clipboard
+        python3-gi
+        gir1.2-gtk-3.0
+        gir1.2-ayatanaappindicator3-0.1
+        libnotify-bin
+        pipewire-bin
+        psmisc
+    )
+    MISSING_DEPS=()
+    for pkg in "${APT_DEPS[@]}"; do
+        if ! dpkg -s "$pkg" >/dev/null 2>&1; then
+            MISSING_DEPS+=("$pkg")
+        fi
+    done
+    if [[ ${#MISSING_DEPS[@]} -gt 0 ]]; then
+        info "Installing required system packages (${MISSING_DEPS[*]})..."
+        sudo apt-get update
+        sudo apt-get install -y "${MISSING_DEPS[@]}"
+    fi
+fi
 
 info "Loading uinput kernel module and enabling persistence on boot..."
 sudo modprobe uinput
@@ -56,9 +80,12 @@ else
     ln -sf "$VENV_DIR/bin/g9n9n-remote-ui" "$LOCAL_BIN_DIR/g9n9n-remote-ui"
 fi
 
-info "Installing desktop entry into $APPLICATIONS_DIR..."
-mkdir -p "$APPLICATIONS_DIR"
+info "Installing desktop entry and autostart launcher..."
+mkdir -p "$APPLICATIONS_DIR" "$AUTOSTART_DIR"
 install -m 0644 "$REPO_ROOT/deploy/g9n9n-remote-ui.desktop" "$APPLICATIONS_DIR/g9n9n-remote-ui.desktop"
+sed 's|^Exec=g9n9n-remote-ui.*|Exec='"$LOCAL_BIN_DIR"'/g9n9n-remote-ui --no-browser|' \
+    "$REPO_ROOT/deploy/g9n9n-remote-ui.desktop" > "$AUTOSTART_DIR/g9n9n-remote-ui.desktop"
+chmod 0644 "$AUTOSTART_DIR/g9n9n-remote-ui.desktop"
 ICONS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps"
 mkdir -p "$ICONS_DIR"
 install -m 0644 "$REPO_ROOT/g9n9n_remote/assets/g9n9n-remote.svg" "$ICONS_DIR/g9n9n-remote.svg"
@@ -92,5 +119,17 @@ else
     info "Install b0o/ATVVoice via ./scripts/install-atvvoice.sh, set G9N9N_MAC in ~/.config/atvvoice/env, then run:"
     info "  systemctl --user enable --now atvvoice.service"
 fi
+
+if ! command -v hex >/dev/null 2>&1 && [[ ! -x "$LOCAL_BIN_DIR/hex" ]]; then
+    warn "Hex CLI not found in PATH or $LOCAL_BIN_DIR/hex. Install Hex for voice dictation and vocabulary sync."
+fi
+
+info "Restarting Control Center tray/UI..."
+if command -v fuser >/dev/null 2>&1; then
+    fuser -k 8765/tcp >/dev/null 2>&1 || true
+fi
+pkill -f "g9n9n-remote-ui" >/dev/null 2>&1 || true
+sleep 0.5
+nohup "$LOCAL_BIN_DIR/g9n9n-remote-ui" --no-browser >/dev/null 2>&1 &
 
 info "Installation complete. Check status with: systemctl --user status g9n9n-remote.service"

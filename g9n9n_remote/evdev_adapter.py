@@ -4,7 +4,7 @@ from collections.abc import Iterable
 
 from g9n9n_remote.discovery import InputDeviceInfo
 from g9n9n_remote.events import KeyEvent
-from g9n9n_remote.keycodes import EV_KEY
+from g9n9n_remote.keycodes import EMITTED_KEYCODES, EV_KEY
 
 
 class EvdevInputSource:
@@ -40,7 +40,10 @@ class EvdevUInputSink:
     def __init__(self, name: str = "G9N9N Vibe Coding Remote") -> None:
         import evdev
 
-        self._ui = evdev.UInput(name=name)
+        self._ui = evdev.UInput(
+            events={EV_KEY: list(EMITTED_KEYCODES)},
+            name=name,
+        )
 
     def write_key(self, code: int, value: int) -> None:
         self._ui.write(EV_KEY, code, value)

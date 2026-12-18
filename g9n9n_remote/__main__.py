@@ -1,7 +1,11 @@
 """CLI entrypoint for the G9N9N Key Mapper Daemon."""
 
+from collections.abc import Callable
 import logging
+import os
+import shutil
 import signal
+import subprocess
 
 from g9n9n_remote.daemon import run_daemon
 from g9n9n_remote.evdev_adapter import (
@@ -9,6 +13,37 @@ from g9n9n_remote.evdev_adapter import (
     EvdevUInputSink,
     list_evdev_devices,
 )
+from g9n9n_remote.mapper import KeyMapper
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def find_hex_binary() -> str | None:
+    """Locate the Hex CLI binary if installed on this machine."""
+    which_hex = shutil.which("hex")
+    if which_hex:
+        return which_hex
+    local_hex = os.path.expanduser("~/.local/bin/hex")
+    if os.path.isfile(local_hex) and os.access(local_hex, os.X_OK):
+        return local_hex
+    return None
+
+
+def make_hex_voice_handler(hex_bin: str) -> Callable[[bool], None]:
+    """Return a callback that starts/stops Hex dictation directly via CLI."""
+    def _on_voice_active(active: bool) -> None:
+        action = "start" if active else "stop"
+        try:
+            subprocess.Popen(
+                [hex_bin, "dictation", action],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+        except OSError as exc:
+            _LOGGER.warning("Failed to invoke %s dictation %s: %s", hex_bin, action, exc)
+
+    return _on_voice_active
 
 
 def main() -> int:
@@ -22,12 +57,21 @@ def main() -> int:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
 
+    hex_bin = find_hex_binary()
+    if hex_bin is not None:
+        _LOGGER.info("Using Hex CLI dictation control via %s", hex_bin)
+        voice_handler = make_hex_voice_handler(hex_bin)
+    else:
+        _LOGGER.info("Hex CLI not found; falling back to Ctrl+Alt+Space hotkey")
+        voice_handler = None
+
     sink = EvdevUInputSink()
     try:
         run_daemon(
             list_devices=list_evdev_devices,
             open_source=EvdevInputSource,
             sink=sink,
+            mapper_factory=lambda: KeyMapper(sink, on_voice_active=voice_handler),
         )
     except KeyboardInterrupt:
         return 0

@@ -59,6 +59,7 @@ def run_daemon(
     stop_event: threading.Event | None = None,
     max_cycles: int | None = None,
     log: logging.Logger | None = None,
+    mapper_factory: Callable[[], KeyMapper] | None = None,
 ) -> None:
     """Continuously discover G9N9N and run mapping sessions with reconnect recovery."""
     active_logger = _LOGGER if log is None else log
@@ -83,7 +84,8 @@ def run_daemon(
             try:
                 source = open_source(target.path)
                 active_logger.info("Connected to G9N9N remote at %s", target.path)
-                run_session(source, sink)
+                session_mapper = None if mapper_factory is None else mapper_factory()
+                run_session(source, sink, mapper=session_mapper)
             except OSError as exc:
                 active_logger.warning(
                     "G9N9N device disconnected (%s): %s; waiting to reconnect.",

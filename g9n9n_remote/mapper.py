@@ -1,6 +1,6 @@
 """Pure key mapping state machine."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 from g9n9n_remote.events import KeyEvent, VirtualKeyboardSink
@@ -83,6 +83,7 @@ DEFAULT_KEY_MAP: dict[int, KeyMapping] = {
 }
 
 DEFAULT_LONG_PRESS_THRESHOLD = 0.5
+VOICE_KEY_CODES = frozenset({KEY_ASSISTANT, KEY_SEARCH, KEY_VOICECOMMAND})
 
 
 class KeyMapper:
@@ -93,16 +94,23 @@ class KeyMapper:
         sink: VirtualKeyboardSink,
         key_map: Mapping[int, KeyMapping] | None = None,
         long_press_threshold: float = DEFAULT_LONG_PRESS_THRESHOLD,
+        on_voice_active: Callable[[bool], None] | None = None,
     ) -> None:
         self._sink = sink
         self._key_map = DEFAULT_KEY_MAP if key_map is None else dict(key_map)
         self._long_press_threshold = long_press_threshold
+        self._on_voice_active = on_voice_active
         self._pressed_keys: list[int] = []
         self._back_pressed_at: float | None = None
         self._back_long_triggered = False
+        self._voice_active = False
 
     def handle_event(self, event: KeyEvent) -> None:
         """Process a single KeyEvent and emit mapped virtual key events."""
+        if self._on_voice_active is not None and event.code in VOICE_KEY_CODES:
+            self._handle_voice_callback(event)
+            return
+
         if event.code == KEY_BACK:
             self._handle_back(event)
             return
@@ -146,12 +154,25 @@ class KeyMapper:
         """Release all currently pressed virtual keys and modifiers in reverse order."""
         self._back_pressed_at = None
         self._back_long_triggered = False
+        if self._voice_active and self._on_voice_active is not None:
+            self._voice_active = False
+            self._on_voice_active(False)
         if not self._pressed_keys:
             return
         for code in reversed(self._pressed_keys):
             self._sink.write_key(code, KEY_STATE_RELEASE)
         self._sink.syn()
         self._pressed_keys.clear()
+
+    def _handle_voice_callback(self, event: KeyEvent) -> None:
+        if self._on_voice_active is None:
+            return
+        if event.value == KEY_STATE_PRESS and not self._voice_active:
+            self._voice_active = True
+            self._on_voice_active(True)
+        elif event.value == KEY_STATE_RELEASE and self._voice_active:
+            self._voice_active = False
+            self._on_voice_active(False)
 
     def _track_press(self, code: int) -> None:
         if code not in self._pressed_keys:

@@ -416,6 +416,20 @@ class TestKeyMapper(unittest.TestCase):
             ],
         )
 
+    def test_on_voice_active_callback_handles_press_repeat_release_and_cleanup(self) -> None:
+        calls: list[bool] = []
+        mapper = KeyMapper(self.sink, on_voice_active=calls.append)
+
+        mapper.handle_event(KeyEvent(code=KEY_SEARCH, value=KEY_STATE_PRESS))
+        mapper.handle_event(KeyEvent(code=KEY_SEARCH, value=KEY_STATE_REPEAT))
+        mapper.handle_event(KeyEvent(code=KEY_SEARCH, value=KEY_STATE_RELEASE))
+        self.assertEqual(calls, [True, False])
+        self.assertEqual(self.sink.events_by_syn, [])
+
+        mapper.handle_event(KeyEvent(code=KEY_SEARCH, value=KEY_STATE_PRESS))
+        mapper.release_all()
+        self.assertEqual(calls, [True, False, True, False])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -127,6 +127,7 @@ class _FakeGtk:
 class _FakeGdk:
     class WindowTypeHint:
         NOTIFICATION = 14
+        DIALOG = 1
 
 
 class _FakeGLib:

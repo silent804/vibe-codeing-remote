@@ -147,9 +147,10 @@ def main() -> int:
 
     def _on_voice_skill(active: bool) -> None:
         if active:
-            palette.open_voice_skill()
-        if voice_handler is not None:
-            voice_handler(active)
+            if palette.is_open and palette.snapshot().get("voice_capture"):
+                palette.close()
+            else:
+                palette.open_voice_skill()
     stop_event = threading.Event()
     dbus_thread: threading.Thread | None = None
     if voice_controller is not None:

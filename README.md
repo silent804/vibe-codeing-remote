@@ -1,10 +1,10 @@
-# G9N9N Vibe Coding Remote (`g9n9n-remote`)
+# G9N9N AI Coding Remote (`g9n9n-remote`)
 
-> **Hands off the keyboard. Vibe Code from anywhere in the room — with a Chromecast Voice Remote.**
+> **Your hands-free AI coding companion on Linux — talk to prompts, launch skills, and drive terminal agents with a Chromecast Voice Remote.**
 
-Turn a **$20 Google Chromecast Voice Remote (G9N9N)** (`18d1:9450`) into a one-handed Linux AI coding controller, push-to-talk voice mic, and **Quick Command Palette** for **Claude Code**, **Codex CLI**, **OpenCode**, and **Antigravity** on `ubuntu:GNOME` + Wayland + PipeWire.
+Turn a **$20 Google Chromecast Voice Remote (G9N9N)** (`18d1:9450`) into a one-handed voice & command controller for **Claude Code**, **Codex CLI**, **OpenCode**, and **Antigravity** on `ubuntu:GNOME` + Wayland + PipeWire.
 
-### Why Vibe Coding with G9N9N?
+### Why Use G9N9N as Your AI Coding Companion?
 
 - **Speak Prompts Naturally**: Push-to-talk offline dictation powered by **ATVVoice** + **Hex** (`Hold-to-Talk` or `Toggle` with `Auto-Reopen`).
 - **One-Tap AI Macros & Quick Command Palette**: Fire `/usage` or `/compact` in one press, or open a non-focus-stealing floating **Quick Command Palette** (`Pinned` / `Recent` / `All`) above your terminal.

@@ -9,7 +9,7 @@ Type=simple
 # or override G9N9N_MAC in ~/.config/atvvoice/env.
 Environment="G9N9N_MAC=70:4f:08:22:19:86"
 EnvironmentFile=-%h/.config/atvvoice/env
-ExecStart=%h/.local/bin/atvvoice --device ${G9N9N_MAC}
+ExecStart=%h/.local/bin/atvvoice --device ${G9N9N_MAC} --frame-timeout 0
 Restart=on-failure
 RestartSec=5
 

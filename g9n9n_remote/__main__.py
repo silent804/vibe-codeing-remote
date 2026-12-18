@@ -9,7 +9,7 @@ import subprocess
 import threading
 
 from g9n9n_remote.atvvoice_dbus import reopen_atvvoice_mic, watch_atvvoice_mic
-from g9n9n_remote.config import AppConfig, load_config
+from g9n9n_remote.config import AppConfig, load_config, save_config
 from g9n9n_remote.daemon import run_daemon
 from g9n9n_remote.evdev_adapter import (
     EvdevInputSource,
@@ -19,6 +19,7 @@ from g9n9n_remote.evdev_adapter import (
 from g9n9n_remote.macro_runner import CommandMacroRunner
 from g9n9n_remote.mapper import KeyMapper
 from g9n9n_remote.mic_switcher import toggle_microphone
+from g9n9n_remote.palette import PaletteController
 from g9n9n_remote.system import CommandRunner, SubprocessCommandRunner
 from g9n9n_remote.voice_controller import VoiceController
 
@@ -122,14 +123,22 @@ def main() -> int:
     else:
         _LOGGER.info("Using %s hotkey fallback for voice control", config.hex_hotkey)
 
+    def _persist_mru(_recent_ids: list[str]) -> None:
+        try:
+            save_config(config)
+        except Exception as exc:
+            _LOGGER.warning("Failed to persist MRU macro history: %s", exc)
+
     switch_mic_handler = make_switch_mic_handler(runner)
     sink = EvdevUInputSink()
     macro_runner = CommandMacroRunner(
         runner=runner,
         sink=sink,
         recent_macro_ids=config.recent_macro_ids,
+        on_mru_update=_persist_mru,
     )
     macro_handler = make_macro_handler(config, macro_runner)
+    palette = PaletteController(config=config, macro_runner=macro_runner)
     stop_event = threading.Event()
     dbus_thread: threading.Thread | None = None
     if voice_controller is not None:
@@ -155,6 +164,7 @@ def main() -> int:
                 on_switch_mic=switch_mic_handler,
                 on_tick=None if voice_controller is None else voice_controller.tick,
                 on_macro=macro_handler,
+                palette=palette,
             ),
         )
     except KeyboardInterrupt:

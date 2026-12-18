@@ -471,6 +471,32 @@ class TestPaletteResilienceAndSync(unittest.TestCase):
             self.assertTrue(web_palette.sync_from_disk())
             self.assertFalse(web_palette.is_open)
 
+    def test_holding_down_in_palette_auto_repeats_via_tick_until_release(self) -> None:
+        palette = PaletteController(
+            config=_sample_config(),
+            discovered_commands=_sample_discovered(),
+        )
+        mapper = KeyMapper.from_config(RecordingSink(), _sample_config(), palette=palette)
+        palette.open()
+        palette.set_tab("all")
+        self.assertEqual(palette.selected_index, 0)
+
+        mapper.handle_event(KeyEvent(code=KEY_DOWN, value=KEY_STATE_PRESS, timestamp=1.0))
+        self.assertEqual(palette.selected_index, 1)
+
+        # Before delay (0.35s), tick should not repeat
+        mapper.tick(1.2)
+        self.assertEqual(palette.selected_index, 1)
+
+        # After delay, tick repeats
+        mapper.tick(1.4)
+        self.assertEqual(palette.selected_index, 2)
+
+        # Release stops repeating
+        mapper.handle_event(KeyEvent(code=KEY_DOWN, value=KEY_STATE_RELEASE, timestamp=1.45))
+        mapper.tick(1.6)
+        self.assertEqual(palette.selected_index, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

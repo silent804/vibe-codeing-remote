@@ -2,17 +2,23 @@ import unittest
 
 from g9n9n_remote.events import KeyEvent
 from g9n9n_remote.keycodes import (
+    KEY_ASSISTANT,
     KEY_DOWN,
     KEY_ENTER,
     KEY_LEFT,
+    KEY_LEFTALT,
+    KEY_LEFTCTRL,
     KEY_RIGHT,
+    KEY_SEARCH,
     KEY_SELECT,
+    KEY_SPACE,
     KEY_STATE_PRESS,
     KEY_STATE_RELEASE,
     KEY_STATE_REPEAT,
     KEY_UP,
+    KEY_VOICECOMMAND,
 )
-from g9n9n_remote.mapper import KeyMapper
+from g9n9n_remote.mapper import KeyCombo, KeyMapper
 
 
 class FakeUInputSink:
@@ -94,6 +100,88 @@ class TestKeyMapper(unittest.TestCase):
         # Calling release_all again when nothing is held should be a no-op
         self.mapper.release_all()
         self.assertEqual(self.sink.syn_calls, 4)
+
+    def test_voice_keys_hold_and_release_ctrl_alt_space_in_order(self) -> None:
+        for voice_key in (KEY_ASSISTANT, KEY_SEARCH, KEY_VOICECOMMAND):
+            with self.subTest(voice_key=voice_key):
+                sink = FakeUInputSink()
+                mapper = KeyMapper(sink)
+
+                mapper.handle_event(KeyEvent(code=voice_key, value=KEY_STATE_PRESS))
+                mapper.handle_event(KeyEvent(code=voice_key, value=KEY_STATE_REPEAT))
+                mapper.handle_event(KeyEvent(code=voice_key, value=KEY_STATE_RELEASE))
+
+                self.assertEqual(
+                    sink.events_by_syn,
+                    [
+                        [
+                            (KEY_LEFTCTRL, KEY_STATE_PRESS),
+                            (KEY_LEFTALT, KEY_STATE_PRESS),
+                            (KEY_SPACE, KEY_STATE_PRESS),
+                        ],
+                        [(KEY_SPACE, KEY_STATE_REPEAT)],
+                        [
+                            (KEY_SPACE, KEY_STATE_RELEASE),
+                            (KEY_LEFTALT, KEY_STATE_RELEASE),
+                            (KEY_LEFTCTRL, KEY_STATE_RELEASE),
+                        ],
+                    ],
+                )
+
+    def test_custom_key_combo_press_and_release_order(self) -> None:
+        sink = FakeUInputSink()
+        mapper = KeyMapper(
+            sink,
+            key_map={
+                KEY_SELECT: KeyCombo(
+                    key=KEY_ENTER,
+                    modifiers=(KEY_LEFTCTRL, KEY_LEFTALT),
+                )
+            },
+        )
+
+        mapper.handle_event(KeyEvent(code=KEY_SELECT, value=KEY_STATE_PRESS))
+        mapper.handle_event(KeyEvent(code=KEY_SELECT, value=KEY_STATE_RELEASE))
+
+        self.assertEqual(
+            sink.events_by_syn,
+            [
+                [
+                    (KEY_LEFTCTRL, KEY_STATE_PRESS),
+                    (KEY_LEFTALT, KEY_STATE_PRESS),
+                    (KEY_ENTER, KEY_STATE_PRESS),
+                ],
+                [
+                    (KEY_ENTER, KEY_STATE_RELEASE),
+                    (KEY_LEFTALT, KEY_STATE_RELEASE),
+                    (KEY_LEFTCTRL, KEY_STATE_RELEASE),
+                ],
+            ],
+        )
+
+    def test_release_all_releases_held_combo_modifiers_and_key_in_reverse_order(self) -> None:
+        self.mapper.handle_event(KeyEvent(code=KEY_ASSISTANT, value=KEY_STATE_PRESS))
+
+        self.mapper.release_all()
+
+        self.assertEqual(
+            self.sink.events_by_syn,
+            [
+                [
+                    (KEY_LEFTCTRL, KEY_STATE_PRESS),
+                    (KEY_LEFTALT, KEY_STATE_PRESS),
+                    (KEY_SPACE, KEY_STATE_PRESS),
+                ],
+                [
+                    (KEY_SPACE, KEY_STATE_RELEASE),
+                    (KEY_LEFTALT, KEY_STATE_RELEASE),
+                    (KEY_LEFTCTRL, KEY_STATE_RELEASE),
+                ],
+            ],
+        )
+        # Calling release_all again should be a no-op
+        self.mapper.release_all()
+        self.assertEqual(self.sink.syn_calls, 2)
 
 
 if __name__ == "__main__":

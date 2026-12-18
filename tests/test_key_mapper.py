@@ -522,6 +522,60 @@ class TestKeyMapper(unittest.TestCase):
             ],
         )
 
+    def test_from_config_macro_button_triggers_macro_execution_and_updates_mru(self) -> None:
+        from g9n9n_remote.config import AppConfig
+        from g9n9n_remote.keycodes import KEY_V
+        from g9n9n_remote.macro_runner import CommandMacroRunner
+        from g9n9n_remote.system import CommandResult
+
+        class _FakeRunner:
+            def __init__(self) -> None:
+                self.calls: list[tuple[str, ...]] = []
+
+            def run(self, cmd, timeout: float | None = 5.0) -> CommandResult:
+                args = tuple(cmd)
+                self.calls.append(args)
+                return CommandResult(args=args, returncode=0, stdout="", stderr="")
+
+        cfg = AppConfig(button_mappings={"youtube": "macro:usage"})
+        cmd_runner = _FakeRunner()
+        macro_runner = CommandMacroRunner(
+            runner=cmd_runner,
+            sink=self.sink,
+            recent_macro_ids=cfg.recent_macro_ids,
+        )
+        macros_by_id = {m.id: m for m in cfg.macros}
+
+        mapper = KeyMapper.from_config(
+            self.sink,
+            cfg,
+            on_macro=lambda macro_id: macro_runner.execute(macros_by_id[macro_id]),
+        )
+
+        mapper.handle_event(KeyEvent(code=KEY_WWW, value=KEY_STATE_PRESS))
+        mapper.handle_event(KeyEvent(code=KEY_WWW, value=KEY_STATE_REPEAT))
+        mapper.handle_event(KeyEvent(code=KEY_WWW, value=KEY_STATE_RELEASE))
+
+        self.assertEqual(cmd_runner.calls, [("wl-copy", "--", "/usage")])
+        self.assertEqual(cfg.recent_macro_ids, ["usage"])
+        self.assertEqual(
+            self.sink.events_by_syn,
+            [
+                [
+                    (KEY_LEFTCTRL, KEY_STATE_PRESS),
+                    (KEY_LEFTSHIFT, KEY_STATE_PRESS),
+                    (KEY_V, KEY_STATE_PRESS),
+                ],
+                [
+                    (KEY_V, KEY_STATE_RELEASE),
+                    (KEY_LEFTSHIFT, KEY_STATE_RELEASE),
+                    (KEY_LEFTCTRL, KEY_STATE_RELEASE),
+                ],
+                [(KEY_ENTER, KEY_STATE_PRESS)],
+                [(KEY_ENTER, KEY_STATE_RELEASE)],
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

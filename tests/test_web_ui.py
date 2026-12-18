@@ -11,10 +11,13 @@ import unittest
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from g9n9n_remote.config import AppConfig, load_config
+from g9n9n_remote.config import AppConfig, CommandMacro, load_config
 from g9n9n_remote.control_backend import ControlBackend
 from g9n9n_remote.discovery import InputDeviceInfo
+from g9n9n_remote.macro_runner import CommandMacroRunner
 from g9n9n_remote.mapper import ACTION_MAP, BUTTON_KEYCODES
+from g9n9n_remote.palette import PaletteController
+from g9n9n_remote.skill_discovery import DiscoveredCommand
 from g9n9n_remote.system import CommandResult
 from g9n9n_remote.web_ui import ControlCenterServer, handle_request
 
@@ -77,6 +80,8 @@ def _make_backend(
     devices: list[InputDeviceInfo] | None = None,
     hex_path: str | None = "/home/user/.local/bin/hex",
     atvvoice_path: str | None = "/home/user/.local/bin/atvvoice",
+    palette: PaletteController | None = None,
+    skills: list[DiscoveredCommand] | None = None,
 ) -> tuple[ControlBackend, FakeCommandRunner, Path, Path]:
     fake_runner = runner or FakeCommandRunner()
     fake_runner.set_result(["wpctl", "status"], stdout=SAMPLE_WPCTL_STATUS)
@@ -103,15 +108,19 @@ def _make_backend(
             )
         ]
     )
-    backend = ControlBackend(
-        runner=fake_runner,
-        config_path=config_path,
-        env_path=env_path,
-        device_lister=lambda: device_list,
-        hex_finder=lambda: hex_path,
-        atvvoice_finder=lambda: atvvoice_path,
-        uinput_path=str(tmp_dir),  # writable directory in temp space
-    )
+    kwargs: dict[str, object] = {
+        "runner": fake_runner,
+        "config_path": config_path,
+        "env_path": env_path,
+        "device_lister": lambda: device_list,
+        "hex_finder": lambda: hex_path,
+        "atvvoice_finder": lambda: atvvoice_path,
+        "uinput_path": str(tmp_dir),  # writable directory in temp space
+        "palette": palette,
+    }
+    if skills is not None:
+        kwargs["skill_discoverer"] = lambda: list(skills)
+    backend = ControlBackend(**kwargs)  # type: ignore[arg-type]
     return backend, fake_runner, config_path, env_path
 
 
@@ -164,7 +173,17 @@ class TestControlBackend(unittest.TestCase):
             self.assertEqual(cfg["voice_mode"], "hold_to_talk")
             self.assertEqual(
                 cfg["available_actions"],
-                sorted([*ACTION_MAP.keys(), "switch_mic", "none"]),
+                sorted(
+                    [
+                        *ACTION_MAP.keys(),
+                        "switch_mic",
+                        "none",
+                        "open_palette",
+                        "macro:usage",
+                        "macro:compact",
+                        "macro:clear",
+                    ]
+                ),
             )
             self.assertEqual(
                 cfg["available_buttons"],
@@ -274,6 +293,111 @@ class TestControlBackend(unittest.TestCase):
             with self.assertRaises(ValueError):
                 backend.get_logs("invalid.service")
 
+    def test_list_skills_returns_discovered_and_filters_by_query(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            skills = [
+                DiscoveredCommand(
+                    id="claude:/tdd",
+                    label="/tdd",
+                    command="tdd",
+                    prefix="/",
+                    source="claude",
+                    description="Test driven development",
+                    aliases=("tee dee dee",),
+                ),
+                DiscoveredCommand(
+                    id="codex:$grill-me",
+                    label="$grill-me",
+                    command="grill-me",
+                    prefix="$",
+                    source="codex",
+                    description="Stress test design",
+                    aliases=("grill me",),
+                ),
+            ]
+            backend, _, _, _ = _make_backend(Path(tmp), skills=skills)
+
+            all_res = backend.list_skills()
+            self.assertEqual(all_res["total"], 2)
+            self.assertEqual([s["id"] for s in all_res["skills"]], ["claude:/tdd", "codex:$grill-me"])
+
+            filtered = backend.list_skills("grill me")
+            self.assertEqual(filtered["total"], 1)
+            self.assertEqual(filtered["skills"][0]["id"], "codex:$grill-me")
+            self.assertEqual(filtered["skills"][0]["prefix"], "$")
+
+    def test_macros_crud_persists_to_config_and_syncs_palette(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            palette = PaletteController(config=AppConfig(), discovered_commands=[])
+            backend, _, config_path, _ = _make_backend(Path(tmp), palette=palette)
+
+            initial = backend.get_macros()
+            self.assertEqual([m["id"] for m in initial["macros"]], ["usage", "compact", "clear"])
+
+            upserted = backend.upsert_macro(
+                {
+                    "id": "grill-me",
+                    "label": "Grill Me",
+                    "command": "grill-me",
+                    "prefix": "$",
+                    "auto_enter": False,
+                    "pinned": True,
+                    "aliases": ["grill me"],
+                    "source": "codex",
+                }
+            )
+            self.assertTrue(upserted["ok"])
+            self.assertEqual(upserted["macro"]["id"], "grill-me")
+            self.assertIn("grill-me", [m.id for m in load_config(config_path).macros])
+
+            # Synced to PaletteController and available_actions
+            snap = palette.snapshot()
+            self.assertIn("grill-me", [item["id"] for item in snap["items"]])
+            self.assertIn("macro:grill-me", backend.get_config()["available_actions"])
+
+            # Partial update (toggle pinned off)
+            toggled = backend.upsert_macro({"id": "grill-me", "pinned": False})
+            self.assertFalse(toggled["macro"]["pinned"])
+            self.assertNotIn("grill-me", [item["id"] for item in palette.snapshot()["items"]])
+
+            # Delete macro
+            deleted = backend.delete_macro("grill-me")
+            self.assertTrue(deleted["ok"])
+            self.assertEqual(deleted["deleted_id"], "grill-me")
+            self.assertNotIn("grill-me", [m.id for m in load_config(config_path).macros])
+            with self.assertRaises(ValueError):
+                backend.delete_macro("grill-me")
+
+    def test_sync_hex_vocabulary_invokes_hex_cli_and_returns_counts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = FakeCommandRunner()
+            runner.set_result(
+                ["/home/user/.local/bin/hex", "vocabulary", "list"],
+                stdout="usage\ncompact\n",
+            )
+            backend, _, _, _ = _make_backend(Path(tmp), runner=runner)
+            backend.upsert_macro(
+                {
+                    "id": "grill-me",
+                    "label": "Grill Me",
+                    "command": "grill-me",
+                    "prefix": "$",
+                    "pinned": True,
+                    "aliases": ["grill me"],
+                    "source": "codex",
+                }
+            )
+
+            res = backend.sync_hex_vocabulary()
+            self.assertTrue(res["ok"])
+            self.assertEqual(sorted(res["added"]), ["clear", "grill-me"])
+            self.assertEqual(sorted(res["skipped"]), ["compact", "usage"])
+            self.assertEqual(res["errors"], [])
+            self.assertIn(
+                ("/home/user/.local/bin/hex", "vocabulary", "add", "grill-me", "grill me"),
+                runner.calls,
+            )
+
 
 class TestWebUIHttpApi(unittest.TestCase):
     def test_get_root_serves_control_center_html(self) -> None:
@@ -291,6 +415,11 @@ class TestWebUIHttpApi(unittest.TestCase):
             self.assertIn("/api/mic/switch", html)
             self.assertIn("/api/service/restart", html)
             self.assertIn("/api/logs", html)
+            self.assertIn("/api/skills", html)
+            self.assertIn("/api/macros", html)
+            self.assertIn("/api/palette", html)
+            self.assertIn("/api/palette/action", html)
+            self.assertIn("/api/hex/vocabulary/sync", html)
 
     def test_api_status_and_config_get(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -459,6 +588,19 @@ class TestWebUIHttpApi(unittest.TestCase):
                 ("/api/config", json.dumps({"gain_db": 5})),
                 ("/api/mic/switch", "{}"),
                 ("/api/service/restart", json.dumps({"service": "atvvoice.service"})),
+                (
+                    "/api/macros",
+                    json.dumps(
+                        {
+                            "id": "custom-test",
+                            "label": "Custom",
+                            "command": "custom",
+                            "prefix": "/",
+                        }
+                    ),
+                ),
+                ("/api/palette/action", json.dumps({"action": "open"})),
+                ("/api/hex/vocabulary/sync", "{}"),
             ):
                 with self.subTest(route=route):
                     # Missing Content-Type -> 415
@@ -545,6 +687,262 @@ class TestWebUIHttpApi(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
                 thread.join(timeout=2.0)
+
+    def test_api_skills_get_and_search(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            skills = [
+                DiscoveredCommand(
+                    id="claude:/review",
+                    label="/review",
+                    command="review",
+                    prefix="/",
+                    source="claude",
+                    description="Review PR",
+                ),
+                DiscoveredCommand(
+                    id="codex:$tdd",
+                    label="$tdd",
+                    command="tdd",
+                    prefix="$",
+                    source="codex",
+                    description="Run TDD loop",
+                ),
+            ]
+            backend, _, _, _ = _make_backend(Path(tmp), skills=skills)
+
+            code, ctype, raw = handle_request(backend, "GET", "/api/skills")
+            self.assertEqual(code, 200)
+            self.assertEqual(ctype, "application/json")
+            self.assertEqual(json.loads(raw)["total"], 2)
+
+            code, _, raw = handle_request(backend, "GET", "/api/skills?q=tdd")
+            self.assertEqual(code, 200)
+            data = json.loads(raw)
+            self.assertEqual(data["total"], 1)
+            self.assertEqual(data["skills"][0]["id"], "codex:$tdd")
+
+    def test_api_macros_get_upsert_toggle_and_delete(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            backend, _, config_path, _ = _make_backend(Path(tmp))
+            headers = {"Content-Type": "application/json"}
+
+            code, _, raw = handle_request(backend, "GET", "/api/macros")
+            self.assertEqual(code, 200)
+            self.assertEqual(len(json.loads(raw)["macros"]), 3)
+
+            # Import/upsert new macro
+            code, _, raw = handle_request(
+                backend,
+                "POST",
+                "/api/macros",
+                json.dumps(
+                    {
+                        "id": "codex:$tdd",
+                        "label": "$tdd",
+                        "command": "tdd",
+                        "prefix": "$",
+                        "auto_enter": True,
+                        "pinned": True,
+                        "aliases": ["tee dee dee"],
+                        "source": "codex",
+                    }
+                ),
+                headers=headers,
+            )
+            self.assertEqual(code, 200)
+            self.assertTrue(json.loads(raw)["ok"])
+            self.assertIn("codex:$tdd", [m.id for m in load_config(config_path).macros])
+
+            # Bind macro to remote button via /api/config
+            code, _, _ = handle_request(
+                backend,
+                "POST",
+                "/api/config",
+                json.dumps({"button_mappings": {"youtube": "macro:codex:$tdd", "netflix": "open_palette"}}),
+                headers=headers,
+            )
+            self.assertEqual(code, 200)
+            saved = load_config(config_path)
+            self.assertEqual(saved.button_mappings["youtube"], "macro:codex:$tdd")
+            self.assertEqual(saved.button_mappings["netflix"], "open_palette")
+
+            # Delete macro
+            code, _, raw = handle_request(
+                backend,
+                "POST",
+                "/api/macros",
+                json.dumps({"action": "delete", "id": "codex:$tdd"}),
+                headers=headers,
+            )
+            self.assertEqual(code, 200)
+            self.assertNotIn("codex:$tdd", [m.id for m in load_config(config_path).macros])
+
+            # Invalid delete -> 400
+            bad_code, _, _ = handle_request(
+                backend,
+                "POST",
+                "/api/macros",
+                json.dumps({"action": "delete", "id": "missing-id"}),
+                headers=headers,
+            )
+            self.assertEqual(bad_code, 400)
+
+    def test_api_palette_get_and_actions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            skills = [
+                DiscoveredCommand(
+                    id="codex:$grill-me",
+                    label="$grill-me",
+                    command="grill-me",
+                    prefix="$",
+                    source="codex",
+                    description="Grill design",
+                )
+            ]
+            palette = PaletteController(config=AppConfig(), discovered_commands=skills)
+            backend, _, _, _ = _make_backend(Path(tmp), palette=palette, skills=skills)
+            headers = {"Content-Type": "application/json"}
+
+            code, _, raw = handle_request(backend, "GET", "/api/palette")
+            self.assertEqual(code, 200)
+            snap = json.loads(raw)
+            self.assertFalse(snap["is_open"])
+            self.assertEqual(snap["active_tab"], "pinned")
+
+            for payload, check in (
+                ({"action": "open"}, lambda s: s["is_open"] is True and s["active_tab"] == "pinned"),
+                ({"action": "move_down"}, lambda s: s["selected_index"] == 1),
+                ({"action": "move_up"}, lambda s: s["selected_index"] == 0),
+                ({"action": "next_tab"}, lambda s: s["active_tab"] == "recent"),
+                ({"action": "prev_tab"}, lambda s: s["active_tab"] == "pinned"),
+                ({"action": "set_tab", "tab": "all"}, lambda s: s["active_tab"] == "all"),
+                ({"action": "set_query", "query": "grill"}, lambda s: len(s["items"]) == 1 and s["items"][0]["id"] == "codex:$grill-me"),
+                ({"action": "confirm"}, lambda s: s["is_open"] is False),
+                ({"action": "toggle"}, lambda s: s["is_open"] is True),
+                ({"action": "close"}, lambda s: s["is_open"] is False),
+            ):
+                code, _, raw = handle_request(
+                    backend,
+                    "POST",
+                    "/api/palette/action",
+                    json.dumps(payload),
+                    headers=headers,
+                )
+                self.assertEqual(code, 200, f"failed on {payload}")
+                self.assertTrue(check(json.loads(raw)), f"check failed on {payload}: {raw}")
+
+            # Tab-only payload also switches tab
+            code, _, raw = handle_request(
+                backend,
+                "POST",
+                "/api/palette/action",
+                json.dumps({"tab": "recent"}),
+                headers=headers,
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(json.loads(raw)["active_tab"], "recent")
+
+            # Invalid action -> 400
+            bad_code, _, _ = handle_request(
+                backend,
+                "POST",
+                "/api/palette/action",
+                json.dumps({"action": "bogus"}),
+                headers=headers,
+            )
+            self.assertEqual(bad_code, 400)
+
+    def test_api_hex_vocabulary_sync(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = FakeCommandRunner()
+            runner.set_result(
+                ["/home/user/.local/bin/hex", "vocabulary", "list"],
+                stdout="usage\n",
+            )
+            backend, _, _, _ = _make_backend(Path(tmp), runner=runner)
+            headers = {"Content-Type": "application/json"}
+
+            code, _, raw = handle_request(
+                backend,
+                "POST",
+                "/api/hex/vocabulary/sync",
+                "{}",
+                headers=headers,
+            )
+            self.assertEqual(code, 200)
+            data = json.loads(raw)
+            self.assertTrue(data["ok"])
+            self.assertEqual(data["skipped"], ["usage"])
+            self.assertEqual(sorted(data["added"]), ["clear", "compact"])
+            self.assertEqual(data["errors"], [])
+
+    def test_palette_action_confirm_persists_mru_to_config_and_syncs_state_path(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            runner = FakeCommandRunner()
+            sink_events: list[tuple[int, int]] = []
+
+            class DummySink:
+                def write_key(self, code: int, value: int) -> None:
+                    sink_events.append((code, value))
+
+                def syn(self) -> None:
+                    pass
+
+            macro_runner = CommandMacroRunner(runner=runner, sink=DummySink())
+            config_path = tmp_dir / "config.json"
+            env_path = tmp_dir / "atvvoice" / "env"
+            state_path = tmp_dir / "palette_state.json"
+
+            backend = ControlBackend(
+                runner=runner,
+                config_path=config_path,
+                env_path=env_path,
+                macro_runner=macro_runner,
+                palette_state_path=state_path,
+                skill_discoverer=lambda: [],
+            )
+
+            # Daemon-side controller writes state to disk
+            daemon_palette = PaletteController(
+                config=load_config(config_path),
+                discovered_commands=[],
+                state_path=state_path,
+            )
+            daemon_palette.open()
+
+            # Backend sees daemon's open state via get_palette()
+            snap = backend.get_palette()
+            self.assertTrue(snap["is_open"])
+
+            # Confirm item 0 ('usage') from Web UI backend -> persists MRU to config.json
+            after = backend.palette_action("confirm")
+            self.assertFalse(after["is_open"])
+            self.assertEqual(load_config(config_path).recent_macro_ids[0], "usage")
+            self.assertIn(("wl-copy", "--", "/usage"), runner.calls)
+
+    def test_upsert_and_delete_macro_restart_remote_daemon(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            backend, runner, _, _ = _make_backend(Path(tmp))
+            backend.upsert_macro(
+                {
+                    "id": "review",
+                    "label": "/review",
+                    "command": "review",
+                    "prefix": "/",
+                }
+            )
+            self.assertIn(
+                ("systemctl", "--user", "restart", "g9n9n-remote.service"),
+                runner.calls,
+            )
+
+            runner.calls.clear()
+            backend.delete_macro("review")
+            self.assertIn(
+                ("systemctl", "--user", "restart", "g9n9n-remote.service"),
+                runner.calls,
+            )
 
 
 if __name__ == "__main__":

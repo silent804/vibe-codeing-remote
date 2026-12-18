@@ -9,15 +9,17 @@ import subprocess
 import threading
 
 from g9n9n_remote.atvvoice_dbus import reopen_atvvoice_mic, watch_atvvoice_mic
-from g9n9n_remote.config import load_config
+from g9n9n_remote.config import DEFAULT_CONFIG_PATH, AppConfig, load_config, save_config
 from g9n9n_remote.daemon import run_daemon
 from g9n9n_remote.evdev_adapter import (
     EvdevInputSource,
     EvdevUInputSink,
     list_evdev_devices,
 )
+from g9n9n_remote.macro_runner import CommandMacroRunner
 from g9n9n_remote.mapper import KeyMapper
 from g9n9n_remote.mic_switcher import toggle_microphone
+from g9n9n_remote.palette import PaletteController
 from g9n9n_remote.system import CommandRunner, SubprocessCommandRunner
 from g9n9n_remote.voice_controller import VoiceController
 
@@ -69,6 +71,31 @@ def make_switch_mic_handler(runner: CommandRunner | None = None) -> Callable[[],
     return _on_switch_mic
 
 
+def make_macro_handler(
+    config: AppConfig,
+    macro_runner: CommandMacroRunner,
+) -> Callable[[str], None]:
+    """Return a serialized non-blocking callback that executes a configured CommandMacro."""
+    macros_by_id = {macro.id: macro for macro in config.macros}
+    lock = threading.Lock()
+
+    def _run_macro(macro_id: str) -> None:
+        macro = macros_by_id.get(macro_id)
+        if macro is None:
+            _LOGGER.warning("Unknown macro id %r", macro_id)
+            return
+        with lock:
+            try:
+                macro_runner.execute(macro)
+            except Exception as exc:
+                _LOGGER.warning("Failed to execute macro %r: %s", macro_id, exc)
+
+    def _on_macro(macro_id: str) -> None:
+        threading.Thread(target=_run_macro, args=(macro_id,), daemon=True).start()
+
+    return _on_macro
+
+
 def main() -> int:
     """Run the G9N9N key-mapping daemon with automatic reconnect."""
     def _handle_sigterm(_signum: int, _frame: object) -> None:
@@ -80,12 +107,13 @@ def main() -> int:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
 
-    config = load_config()
+    config_path = DEFAULT_CONFIG_PATH
+    config = load_config(config_path)
+    runner = SubprocessCommandRunner()
     hex_bin = find_hex_binary() if config.hex_mode in ("auto", "cli") else None
     voice_controller: VoiceController | None = None
     if hex_bin is not None:
         _LOGGER.info("Using Hex CLI dictation control via %s", hex_bin)
-        runner = SubprocessCommandRunner()
         voice_controller = VoiceController(
             voice_mode=config.voice_mode,
             auto_reopen=config.auto_reopen,
@@ -96,8 +124,26 @@ def main() -> int:
     else:
         _LOGGER.info("Using %s hotkey fallback for voice control", config.hex_hotkey)
 
-    switch_mic_handler = make_switch_mic_handler()
+    def _persist_mru(_recent_ids: list[str]) -> None:
+        try:
+            save_config(config)
+        except Exception as exc:
+            _LOGGER.warning("Failed to persist MRU macro history: %s", exc)
+
+    switch_mic_handler = make_switch_mic_handler(runner)
     sink = EvdevUInputSink()
+    macro_runner = CommandMacroRunner(
+        runner=runner,
+        sink=sink,
+        recent_macro_ids=config.recent_macro_ids,
+        on_mru_update=_persist_mru,
+    )
+    macro_handler = make_macro_handler(config, macro_runner)
+    palette = PaletteController(
+        config=config,
+        macro_runner=macro_runner,
+        state_path=config_path.parent / "palette_state.json",
+    )
     stop_event = threading.Event()
     dbus_thread: threading.Thread | None = None
     if voice_controller is not None:
@@ -122,6 +168,8 @@ def main() -> int:
                 ),
                 on_switch_mic=switch_mic_handler,
                 on_tick=None if voice_controller is None else voice_controller.tick,
+                on_macro=macro_handler,
+                palette=palette,
             ),
         )
     except KeyboardInterrupt:

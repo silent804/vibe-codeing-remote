@@ -38,6 +38,7 @@ from g9n9n_remote.keycodes import (
     KEY_TV,
     KEY_U,
     KEY_UP,
+    KEY_V,
     KEY_VOICECOMMAND,
     KEY_VOLUMEDOWN,
     KEY_VOLUMEUP,
@@ -46,6 +47,7 @@ from g9n9n_remote.keycodes import (
 
 if TYPE_CHECKING:
     from g9n9n_remote.config import AppConfig
+    from g9n9n_remote.palette import PaletteController
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,6 +92,9 @@ DEFAULT_KEY_MAP: dict[int, KeyMapping] = {
 
 DEFAULT_LONG_PRESS_THRESHOLD = 0.5
 VOICE_KEY_CODES = frozenset({KEY_ASSISTANT, KEY_SEARCH, KEY_VOICECOMMAND})
+PALETTE_NAV_CODES = frozenset(
+    {KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_SELECT, KEY_ENTER, KEY_BACK}
+)
 
 ACTION_MAP: dict[str, KeyMapping] = {
     "up": KEY_UP,
@@ -169,7 +174,7 @@ _HOTKEY_KEYS: dict[str, int] = {
     "s": 31,
     "t": 20,
     "u": KEY_U,
-    "v": 47,
+    "v": KEY_V,
     "w": 17,
     "x": 45,
     "y": 21,
@@ -220,6 +225,10 @@ class KeyMapper:
         switch_mic_codes: Iterable[int] = (),
         back_short_action: KeyCombo | None = None,
         on_tick: Callable[[float], None] | None = None,
+        on_macro: Callable[[str], None] | None = None,
+        macro_codes: Mapping[int, str] | None = None,
+        palette: PaletteController | None = None,
+        palette_codes: Iterable[int] = (),
     ) -> None:
         self._sink = sink
         self._key_map = dict(DEFAULT_KEY_MAP) if key_map is None else dict(key_map)
@@ -229,6 +238,11 @@ class KeyMapper:
         self._switch_mic_codes = frozenset(switch_mic_codes)
         self._back_short_action = back_short_action or KeyCombo(key=KEY_ESC)
         self._on_tick = on_tick
+        self._on_macro = on_macro
+        self._macro_codes = dict(macro_codes) if macro_codes is not None else {}
+        self._palette = palette
+        self._palette_codes = frozenset(palette_codes)
+        self._palette_intercepted_codes: set[int] = set()
         self._pressed_keys: list[int] = []
         self._back_pressed_at: float | None = None
         self._back_long_triggered = False
@@ -243,6 +257,8 @@ class KeyMapper:
         on_voice_active: Callable[[bool], None] | None = None,
         on_switch_mic: Callable[[], None] | None = None,
         on_tick: Callable[[float], None] | None = None,
+        on_macro: Callable[[str], None] | None = None,
+        palette: PaletteController | None = None,
     ) -> KeyMapper:
         """Build a KeyMapper configured from an AppConfig instance."""
         key_map: dict[int, KeyMapping] = dict(DEFAULT_KEY_MAP)
@@ -250,6 +266,8 @@ class KeyMapper:
         for voice_code in VOICE_KEY_CODES:
             key_map[voice_code] = voice_hotkey
         switch_mic_codes: set[int] = set()
+        macro_codes: dict[int, str] = {}
+        palette_codes: set[int] = set()
 
         for button, action in config.button_mappings.items():
             codes = BUTTON_KEYCODES.get(button)
@@ -259,6 +277,16 @@ class KeyMapper:
                 for code in codes:
                     key_map.pop(code, None)
                     switch_mic_codes.add(code)
+            elif action == "open_palette":
+                for code in codes:
+                    key_map.pop(code, None)
+                    palette_codes.add(code)
+            elif action.startswith("macro:"):
+                macro_id = action[len("macro:") :].strip()
+                if macro_id:
+                    for code in codes:
+                        key_map.pop(code, None)
+                        macro_codes[code] = macro_id
             elif action in ("none", ""):
                 for code in codes:
                     key_map.pop(code, None)
@@ -284,6 +312,10 @@ class KeyMapper:
             switch_mic_codes=switch_mic_codes,
             back_short_action=back_short,
             on_tick=on_tick,
+            on_macro=on_macro,
+            macro_codes=macro_codes,
+            palette=palette,
+            palette_codes=palette_codes,
         )
 
     def handle_event(self, event: KeyEvent) -> None:
@@ -292,9 +324,30 @@ class KeyMapper:
             self._handle_voice_callback(event)
             return
 
+        if event.code in self._palette_codes:
+            if event.value == KEY_STATE_PRESS and self._palette is not None:
+                self._palette.toggle()
+            return
+
+        if self._palette is not None and self._palette.is_open and event.code in PALETTE_NAV_CODES:
+            self._handle_palette_nav(event)
+            return
+
+        if event.code in self._palette_intercepted_codes:
+            if event.value == KEY_STATE_RELEASE:
+                self._palette_intercepted_codes.discard(event.code)
+                return
+            if event.value == KEY_STATE_REPEAT:
+                return
+
         if event.code in self._switch_mic_codes:
             if event.value == KEY_STATE_PRESS and self._on_switch_mic is not None:
                 self._on_switch_mic()
+            return
+
+        if event.code in self._macro_codes:
+            if event.value == KEY_STATE_PRESS and self._on_macro is not None:
+                self._on_macro(self._macro_codes[event.code])
             return
 
         if event.code == KEY_BACK:
@@ -328,6 +381,8 @@ class KeyMapper:
 
     def tick(self, now: float) -> None:
         """Advance time-based state (e.g. Back button long-press threshold)."""
+        if self._palette is not None:
+            self._palette.sync_from_disk()
         if (
             self._back_pressed_at is not None
             and not self._back_long_triggered
@@ -342,6 +397,7 @@ class KeyMapper:
         """Release all currently pressed virtual keys and modifiers in reverse order."""
         self._back_pressed_at = None
         self._back_long_triggered = False
+        self._palette_intercepted_codes.clear()
         if self._voice_active and self._on_voice_active is not None:
             self._voice_active = False
             self._on_voice_active(False)
@@ -351,6 +407,27 @@ class KeyMapper:
             self._sink.write_key(code, KEY_STATE_RELEASE)
         self._sink.syn()
         self._pressed_keys.clear()
+
+    def _handle_palette_nav(self, event: KeyEvent) -> None:
+        assert self._palette is not None
+        if event.value == KEY_STATE_RELEASE:
+            self._palette_intercepted_codes.discard(event.code)
+            return
+        if event.value != KEY_STATE_PRESS:
+            return
+        self._palette_intercepted_codes.add(event.code)
+        if event.code == KEY_UP:
+            self._palette.move_up()
+        elif event.code == KEY_DOWN:
+            self._palette.move_down()
+        elif event.code == KEY_LEFT:
+            self._palette.prev_tab()
+        elif event.code == KEY_RIGHT:
+            self._palette.next_tab()
+        elif event.code in (KEY_SELECT, KEY_ENTER):
+            self._palette.confirm()
+        elif event.code == KEY_BACK:
+            self._palette.close()
 
     def _handle_voice_callback(self, event: KeyEvent) -> None:
         if self._on_voice_active is None:

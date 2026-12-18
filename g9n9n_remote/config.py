@@ -38,8 +38,114 @@ DEFAULT_BUTTON_MAPPINGS: dict[str, str] = {
 }
 
 
+def is_valid_action(action: str) -> bool:
+    """Return True if action is a built-in action, 'open_palette', or non-empty 'macro:<id>'."""
+    if not isinstance(action, str):
+        return False
+    if action in VALID_ACTIONS or action == "open_palette":
+        return True
+    if action.startswith("macro:"):
+        return bool(action[len("macro:") :].strip())
+    return False
+
+
 def _default_button_mappings() -> dict[str, str]:
     return dict(DEFAULT_BUTTON_MAPPINGS)
+
+
+@dataclass(slots=True)
+class CommandMacro:
+    """A terminal command macro executable from a remote button or the command palette."""
+
+    id: str
+    label: str
+    command: str
+    prefix: str = "/"
+    auto_enter: bool = True
+    pinned: bool = False
+    aliases: list[str] = field(default_factory=list)
+    source: str = "custom"
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.id, str) or not self.id.strip():
+            raise ValueError("macro id must be a non-empty string")
+        self.id = self.id.strip()
+        if not isinstance(self.label, str) or not self.label.strip():
+            raise ValueError("macro label must be a non-empty string")
+        self.label = self.label.strip()
+        if not isinstance(self.command, str) or not self.command.strip():
+            raise ValueError("macro command must be a non-empty string")
+        if not isinstance(self.prefix, str):
+            raise TypeError(f"macro prefix must be a str, got {type(self.prefix).__name__}")
+        if not isinstance(self.auto_enter, bool):
+            raise TypeError(
+                f"macro auto_enter must be a bool, got {type(self.auto_enter).__name__}"
+            )
+        if not isinstance(self.pinned, bool):
+            raise TypeError(f"macro pinned must be a bool, got {type(self.pinned).__name__}")
+        if not isinstance(self.aliases, list) or not all(
+            isinstance(item, str) for item in self.aliases
+        ):
+            raise TypeError("macro aliases must be a list of strings")
+        self.aliases = [item.strip() for item in self.aliases if item.strip()]
+        if not isinstance(self.source, str) or not self.source.strip():
+            raise ValueError("macro source must be a non-empty string")
+        self.source = self.source.strip()
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize macro to a plain JSON-compatible dictionary."""
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> CommandMacro:
+        """Construct a CommandMacro from a dictionary."""
+        if not isinstance(data, dict):
+            raise TypeError(f"macro data must be a dict, got {type(data).__name__}")
+        return cls(
+            id=data["id"],
+            label=data.get("label", data["id"]),
+            command=data["command"],
+            prefix=data.get("prefix", "/"),
+            auto_enter=data.get("auto_enter", True),
+            pinned=data.get("pinned", False),
+            aliases=list(data.get("aliases", [])),
+            source=data.get("source", "custom"),
+        )
+
+
+def _default_macros() -> list[CommandMacro]:
+    return [
+        CommandMacro(
+            id="usage",
+            label="Usage",
+            command="usage",
+            prefix="/",
+            auto_enter=True,
+            pinned=True,
+            aliases=["usage", "use age"],
+            source="builtin",
+        ),
+        CommandMacro(
+            id="compact",
+            label="Compact",
+            command="compact",
+            prefix="/",
+            auto_enter=True,
+            pinned=True,
+            aliases=["compact"],
+            source="builtin",
+        ),
+        CommandMacro(
+            id="clear",
+            label="Clear",
+            command="clear",
+            prefix="/",
+            auto_enter=True,
+            pinned=True,
+            aliases=["clear"],
+            source="builtin",
+        ),
+    ]
 
 
 def _require_int(value: Any, name: str, *, minimum: int | None = None) -> int:
@@ -74,6 +180,8 @@ class AppConfig:
     hex_mode: str = "auto"
     hex_hotkey: str = "Ctrl+Alt+Space"
     button_mappings: dict[str, str] = field(default_factory=_default_button_mappings)
+    macros: list[CommandMacro] = field(default_factory=_default_macros)
+    recent_macro_ids: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if not isinstance(self.mac, str):
@@ -122,10 +230,30 @@ class AppConfig:
                 raise TypeError("button_mappings keys and values must be strings")
             if key not in VALID_BUTTONS:
                 raise ValueError(f"Unknown button {key!r} in button_mappings")
-            if action not in VALID_ACTIONS:
+            if not is_valid_action(action):
                 raise ValueError(f"Unknown action {action!r} for button {key!r}")
             merged[key] = action
         self.button_mappings = merged
+
+        if not isinstance(self.macros, list):
+            raise TypeError("macros must be a list")
+        normalized_macros: list[CommandMacro] = []
+        for item in self.macros:
+            if isinstance(item, CommandMacro):
+                normalized_macros.append(item)
+            elif isinstance(item, dict):
+                normalized_macros.append(CommandMacro.from_dict(item))
+            else:
+                raise TypeError(
+                    f"macros entries must be CommandMacro or dict, got {type(item).__name__}"
+                )
+        self.macros = normalized_macros
+
+        if not isinstance(self.recent_macro_ids, list) or not all(
+            isinstance(item, str) and item.strip() for item in self.recent_macro_ids
+        ):
+            raise TypeError("recent_macro_ids must be a list of non-empty strings")
+        self.recent_macro_ids = [item.strip() for item in self.recent_macro_ids]
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize configuration to a plain JSON-compatible dictionary."""
@@ -151,6 +279,16 @@ class AppConfig:
             hex_mode=data.get("hex_mode", defaults.hex_mode),
             hex_hotkey=data.get("hex_hotkey", defaults.hex_hotkey),
             button_mappings=data.get("button_mappings", defaults.button_mappings),
+            macros=(
+                defaults.macros
+                if data.get("macros") is None
+                else data["macros"]
+            ),
+            recent_macro_ids=(
+                defaults.recent_macro_ids
+                if data.get("recent_macro_ids") is None
+                else data["recent_macro_ids"]
+            ),
         )
 
 

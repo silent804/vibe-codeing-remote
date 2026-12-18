@@ -56,12 +56,24 @@ def check_skill_discovery_follows_symlinks() -> list[str]:
     return errors
 
 
+def check_type_checking_future_annotations() -> list[str]:
+    errors: list[str] = []
+    for path in sorted(PKG_DIR.glob("*.py")):
+        text = path.read_text(encoding="utf-8")
+        if "TYPE_CHECKING" in text and "from __future__ import annotations" not in text:
+            errors.append(
+                f"{path.relative_to(ROOT)}: uses TYPE_CHECKING without 'from __future__ import annotations'"
+            )
+    return errors
+
+
 def main() -> int:
     errors = [
         *check_evdev_imports(),
         *check_no_shell_true(),
         *check_web_ui_no_inner_html(),
         *check_skill_discovery_follows_symlinks(),
+        *check_type_checking_future_annotations(),
     ]
     if errors:
         for err in errors:

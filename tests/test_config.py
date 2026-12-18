@@ -7,7 +7,9 @@ import unittest
 
 from g9n9n_remote.config import (
     AppConfig,
+    CommandMacro,
     DEFAULT_BUTTON_MAPPINGS,
+    is_valid_action,
     load_config,
     save_config,
     write_atvvoice_env,
@@ -173,6 +175,71 @@ class TestAppConfig(unittest.TestCase):
 
             self.assertEqual(mock_replace.call_count, 2)
             self.assertEqual(sorted(p.name for p in tmp.iterdir()), ["config.json", "env"])
+
+    def test_default_macros_and_legacy_from_dict_backfill(self) -> None:
+        cfg = AppConfig()
+        self.assertEqual([m.id for m in cfg.macros], ["usage", "compact", "clear"])
+        self.assertTrue(all(m.pinned for m in cfg.macros))
+        self.assertEqual(cfg.recent_macro_ids, [])
+
+        legacy = AppConfig.from_dict({"mac": "AA:BB:CC:DD:EE:FF", "gain_db": 3})
+        self.assertEqual([m.id for m in legacy.macros], ["usage", "compact", "clear"])
+        self.assertTrue(all(m.pinned for m in legacy.macros))
+        self.assertEqual(legacy.recent_macro_ids, [])
+
+    def test_is_valid_action_and_button_mappings_accept_palette_and_macro(self) -> None:
+        self.assertTrue(is_valid_action("open_palette"))
+        self.assertTrue(is_valid_action("macro:usage"))
+        self.assertFalse(is_valid_action("macro:"))
+        self.assertFalse(is_valid_action("macro:   "))
+        self.assertFalse(is_valid_action("unknown_action"))
+
+        cfg = AppConfig(
+            button_mappings={"youtube": "macro:usage", "netflix": "open_palette"},
+            macros=[
+                CommandMacro(
+                    id="usage",
+                    label="Usage",
+                    command="usage",
+                    prefix="/",
+                    auto_enter=True,
+                    pinned=True,
+                    aliases=["use age"],
+                    source="builtin",
+                )
+            ],
+            recent_macro_ids=["usage"],
+        )
+        self.assertEqual(cfg.button_mappings["youtube"], "macro:usage")
+        self.assertEqual(cfg.button_mappings["netflix"], "open_palette")
+
+        with self.assertRaises(ValueError):
+            AppConfig(button_mappings={"youtube": "macro:"})
+        with self.assertRaises(ValueError):
+            AppConfig(button_mappings={"youtube": "macro:  "})
+
+    def test_macros_and_recent_ids_save_and_load_roundtrip(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            config_path = Path(tmpdir) / "config.json"
+            original = AppConfig(
+                button_mappings={"youtube": "macro:deploy", "netflix": "open_palette"},
+                macros=[
+                    CommandMacro(
+                        id="deploy",
+                        label="Deploy",
+                        command="deploy-prod",
+                        prefix="$",
+                        auto_enter=False,
+                        pinned=True,
+                        aliases=["deploy prod"],
+                        source="codex",
+                    )
+                ],
+                recent_macro_ids=["deploy"],
+            )
+            save_config(original, config_path)
+            loaded = load_config(config_path)
+            self.assertEqual(loaded, original)
 
 
 if __name__ == "__main__":

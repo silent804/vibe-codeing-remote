@@ -31,6 +31,15 @@ def parse_atvvoice_journal_line(line: str) -> bool | None:
     return None
 
 
+def parse_atvvoice_journal_event(line: str) -> tuple[bool, bool] | None:
+    """Return (active, button_released) for atvvoice AUDIO_START / AUDIO_STOP lines."""
+    active = parse_atvvoice_journal_line(line)
+    if active is None:
+        return None
+    button_released = (not active) and ("HttButtonRelease" in line)
+    return (active, button_released)
+
+
 def reopen_atvvoice_mic(runner: CommandRunner | None = None) -> CommandResult:
     """Call org.atvvoice.Daemon.MicOpen via busctl to continue voice streaming."""
     active_runner = SubprocessCommandRunner() if runner is None else runner
@@ -45,7 +54,7 @@ def reopen_atvvoice_mic(runner: CommandRunner | None = None) -> CommandResult:
 
 
 def watch_atvvoice_mic(
-    on_voice_active: Callable[[bool], None],
+    on_voice_active: Callable[..., None],
     stop_event: threading.Event,
     *,
     service_unit: str = "atvvoice.service",
@@ -80,10 +89,18 @@ def watch_atvvoice_mic(
                     line = proc.stdout.readline()
                     if not line:
                         break
-                    state = parse_atvvoice_journal_line(line)
-                    if state is not None:
-                        _LOGGER.info("ATVVoice mic state -> %s", state)
-                        on_voice_active(state)
+                    parsed = parse_atvvoice_journal_event(line)
+                    if parsed is not None:
+                        state, button_released = parsed
+                        _LOGGER.info(
+                            "ATVVoice mic state -> %s (button_released=%s)",
+                            state,
+                            button_released,
+                        )
+                        try:
+                            on_voice_active(state, button_released=button_released)
+                        except TypeError:
+                            on_voice_active(state)
         except OSError as exc:
             _LOGGER.warning("ATVVoice journal watcher failed: %s", exc)
         finally:

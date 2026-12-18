@@ -114,7 +114,13 @@ class VoiceController:
         if dictation_event is not None:
             self._on_dictation(dictation_event)
 
-    def handle_atvvoice_state(self, active: bool, now: float | None = None) -> None:
+    def handle_atvvoice_state(
+        self,
+        active: bool,
+        now: float | None = None,
+        *,
+        button_released: bool = False,
+    ) -> None:
         """Handle ATVVoice AUDIO_START (True) or AUDIO_STOP (False) transitions."""
         dictation_event: bool | None = None
         should_reopen = False
@@ -126,7 +132,8 @@ class VoiceController:
                 dictation_event = self._stop_dictation()
             else:
                 should_reopen = self._auto_reopen and (
-                    self._voice_mode == "toggle" or self._button_held is not False
+                    self._voice_mode == "toggle"
+                    or (self._button_held is not False and not button_released)
                 )
                 if should_reopen:
                     dictation_event = self._stop_dictation()

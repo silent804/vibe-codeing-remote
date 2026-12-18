@@ -94,6 +94,29 @@ class TestVoiceController(unittest.TestCase):
         self.assertEqual(dictation_events, [True, False])
         self.assertEqual(reopen_calls, 1)
 
+    def test_hold_to_talk_auto_reopen_does_not_reopen_on_button_release(self) -> None:
+        dictation_events: list[bool] = []
+        reopen_calls = 0
+
+        def on_reopen() -> None:
+            nonlocal reopen_calls
+            reopen_calls += 1
+
+        vc = VoiceController(
+            voice_mode="hold_to_talk",
+            auto_reopen=True,
+            max_recording_s=0.0,
+            on_dictation=dictation_events.append,
+            on_reopen_mic=on_reopen,
+        )
+
+        vc.handle_atvvoice_state(True, now=10.0)
+        vc.handle_atvvoice_state(False, now=25.0, button_released=True)
+
+        self.assertEqual(dictation_events, [True, False])
+        self.assertEqual(reopen_calls, 0)
+        self.assertFalse(vc.session_active)
+
     def test_toggle_mode_button_toggle_starts_and_stops_session(self) -> None:
         dictation_events: list[bool] = []
         vc = VoiceController(

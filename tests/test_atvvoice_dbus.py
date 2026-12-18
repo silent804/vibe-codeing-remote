@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from g9n9n_remote.atvvoice_dbus import (
+    parse_atvvoice_journal_event,
     parse_atvvoice_journal_line,
     reopen_atvvoice_mic,
     watch_atvvoice_mic,
@@ -12,6 +13,25 @@ from g9n9n_remote.system import CommandResult
 
 
 class TestAtvvoiceDbus(unittest.TestCase):
+    def test_parses_journal_event_button_release_flag(self) -> None:
+        self.assertEqual(
+            parse_atvvoice_journal_event(
+                "2026-12-18T16:29:39Z  INFO atvvoice::atvv: AUDIO_START (reason=HoldToTalk)"
+            ),
+            (True, False),
+        )
+        self.assertEqual(
+            parse_atvvoice_journal_event(
+                "2026-12-18T16:29:42Z  INFO atvvoice::atvv: AUDIO_STOP (reason=HttButtonRelease)"
+            ),
+            (False, True),
+        )
+        self.assertEqual(
+            parse_atvvoice_journal_event(
+                "2026-12-18T16:29:42Z  INFO atvvoice::atvv: AUDIO_STOP (reason=Timeout)"
+            ),
+            (False, False),
+        )
     def test_parses_journal_audio_start_and_stop(self) -> None:
         self.assertTrue(
             parse_atvvoice_journal_line(

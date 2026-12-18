@@ -118,6 +118,7 @@ class _FakeGtk:
 
     class Orientation:
         VERTICAL = 1
+        HORIZONTAL = 0
 
     Window = _FakeWindow
     Box = _FakeBox
@@ -188,6 +189,16 @@ class TestPaletteOsd(unittest.TestCase):
         self.assertTrue(osd.window.visible)
         self.assertEqual(len(glib.timeouts), 1)
         self.assertEqual(glib.timeouts[0][0], 100)
+
+    def test_osd_escape_key_triggers_on_close(self) -> None:
+        closed: list[bool] = []
+        osd = PaletteOsdWindow(_FakeGtk, _FakeGdk, on_close=lambda: closed.append(True))
+
+        class _EscEvent:
+            keyval = 65307
+
+        self.assertTrue(osd._handle_key_press(None, _EscEvent()))
+        self.assertEqual(closed, [True])
 
 
 if __name__ == "__main__":

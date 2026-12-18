@@ -600,6 +600,15 @@ class TestPaletteResilienceAndSync(unittest.TestCase):
         self.assertEqual(items[0]["command"], "ask-matt")
         self.assertEqual(items[0]["prefix"], "$")
 
+    def test_release_all_closes_open_palette_on_disconnect(self) -> None:
+        palette = PaletteController(config=_sample_config(), discovered_commands=_sample_discovered())
+        mapper = KeyMapper.from_config(RecordingSink(), _sample_config(), palette=palette)
+        palette.open()
+        self.assertTrue(palette.is_open)
+
+        mapper.release_all()
+        self.assertFalse(palette.is_open)
+
 
 if __name__ == "__main__":
     unittest.main()

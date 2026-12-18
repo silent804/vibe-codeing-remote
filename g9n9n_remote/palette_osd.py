@@ -99,10 +99,12 @@ class PaletteOsdWindow:
         gdk_mod: Any,
         *,
         on_query_change: Any = None,
+        on_close: Any = None,
     ) -> None:
         self._gtk = gtk_mod
         self._gdk = gdk_mod
         self._on_query_change = on_query_change
+        self._on_close = on_close
         self._last_state_key: tuple[Any, ...] | None = None
         self._last_voice_capture = False
         self._suppress_entry_signal = False
@@ -124,13 +126,25 @@ class PaletteOsdWindow:
         style_ctx.add_class("g9n9n-palette-osd")
         self._install_css(win)
 
+        if hasattr(win, "connect"):
+            win.connect("key-press-event", self._handle_key_press)
+
         container = gtk_mod.Box(orientation=gtk_mod.Orientation.VERTICAL, spacing=2)
         container.get_style_context().add_class("g9n9n-osd-box")
 
+        title_row = gtk_mod.Box(orientation=gtk_mod.Orientation.HORIZONTAL, spacing=6)
         title = gtk_mod.Label(label="Quick Command Palette")
         title.set_xalign(0.0)
         title.get_style_context().add_class("g9n9n-osd-title")
-        container.pack_start(title, False, False, 0)
+        title_row.pack_start(title, True, True, 0)
+        if hasattr(gtk_mod, "Button"):
+            close_btn = gtk_mod.Button(label="✕")
+            if hasattr(close_btn, "set_can_focus"):
+                close_btn.set_can_focus(False)
+            if hasattr(close_btn, "connect"):
+                close_btn.connect("clicked", lambda *_args: self._trigger_close())
+            title_row.pack_start(close_btn, False, False, 0)
+        container.pack_start(title_row, False, False, 0)
 
         self._tabs_label = gtk_mod.Label(label="")
         self._tabs_label.set_xalign(0.0)
@@ -171,6 +185,17 @@ class PaletteOsdWindow:
                 )
         except Exception:
             pass
+
+    def _trigger_close(self) -> None:
+        if self._on_close is not None:
+            self._on_close()
+
+    def _handle_key_press(self, _widget: Any, event: Any) -> bool:
+        esc_keyval = getattr(self._gdk, "KEY_Escape", 65307)
+        if getattr(event, "keyval", None) == esc_keyval:
+            self._trigger_close()
+            return True
+        return False
 
     def _handle_entry_changed(self, entry: Any) -> None:
         if self._suppress_entry_signal or self._on_query_change is None:
@@ -266,7 +291,19 @@ def attach_palette_osd(
         except Exception:
             pass
 
-    osd = PaletteOsdWindow(gtk_mod, gdk_mod, on_query_change=_on_query_change)
+    def _on_close() -> None:
+        try:
+            snap = backend.palette_action("close")
+            osd.sync(snap)
+        except Exception:
+            pass
+
+    osd = PaletteOsdWindow(
+        gtk_mod,
+        gdk_mod,
+        on_query_change=_on_query_change,
+        on_close=_on_close,
+    )
 
     def _poll() -> bool:
         try:

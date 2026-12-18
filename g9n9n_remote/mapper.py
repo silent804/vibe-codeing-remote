@@ -457,6 +457,8 @@ class KeyMapper:
         self._back_long_triggered = False
         self._palette_intercepted_codes.clear()
         self._clear_palette_repeat()
+        if self._palette is not None and self._palette.is_open:
+            self._palette.close()
         if self._voice_active and self._on_voice_active is not None:
             self._voice_active = False
             self._on_voice_active(False)

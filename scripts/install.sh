@@ -49,7 +49,7 @@ if command -v pipx >/dev/null 2>&1; then
     pipx install --force "$REPO_ROOT"
 else
     info "Installing g9n9n-remote into dedicated venv ($VENV_DIR)..."
-    python3 -m venv "$VENV_DIR"
+    python3 -m venv --system-site-packages "$VENV_DIR"
     "$VENV_DIR/bin/pip" install --upgrade pip
     "$VENV_DIR/bin/pip" install "$REPO_ROOT"
     ln -sf "$VENV_DIR/bin/g9n9n-remote" "$LOCAL_BIN_DIR/g9n9n-remote"

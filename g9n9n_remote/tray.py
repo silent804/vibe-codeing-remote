@@ -10,6 +10,7 @@ from typing import Any
 import webbrowser
 
 from g9n9n_remote.control_backend import ControlBackend
+from g9n9n_remote.palette_osd import attach_palette_osd, load_gtk_osd_toolkit
 from g9n9n_remote.system import SubprocessCommandRunner
 from g9n9n_remote.web_ui import DEFAULT_HOST, DEFAULT_PORT, ControlCenterServer
 
@@ -217,18 +218,42 @@ def main(
                 browser_opener=open_browser,
                 on_quit=quit_tray,
             )
+            osd_toolkit = load_gtk_osd_toolkit()
+            if osd_toolkit is not None:
+                osd_gtk, osd_gdk, osd_glib = osd_toolkit
+                attach_palette_osd(osd_gtk, osd_gdk, osd_glib, server.backend)
             try:
                 gtk_mod.main()
             except KeyboardInterrupt:
                 pass
         else:
-            previous_sigterm = _install_sigterm_handler(shutdown_event.set)
-            if not args.no_browser:
-                open_browser(server.url)
-            try:
-                shutdown_event.wait()
-            except KeyboardInterrupt:
-                pass
+            osd_toolkit = None if args.no_tray else load_gtk_osd_toolkit()
+            if osd_toolkit is not None:
+                osd_gtk, osd_gdk, osd_glib = osd_toolkit
+                if args.open_browser and not args.no_browser:
+                    open_browser(server.url)
+
+                def quit_osd() -> bool:
+                    shutdown_event.set()
+                    osd_gtk.main_quit()
+                    return False
+
+                previous_sigterm = _install_sigterm_handler(
+                    lambda: osd_glib.idle_add(quit_osd)
+                )
+                attach_palette_osd(osd_gtk, osd_gdk, osd_glib, server.backend)
+                try:
+                    osd_gtk.main()
+                except KeyboardInterrupt:
+                    pass
+            else:
+                previous_sigterm = _install_sigterm_handler(shutdown_event.set)
+                if not args.no_browser:
+                    open_browser(server.url)
+                try:
+                    shutdown_event.wait()
+                except KeyboardInterrupt:
+                    pass
     finally:
         if previous_sigterm is not None and threading.current_thread() is threading.main_thread():
             signal.signal(signal.SIGTERM, previous_sigterm)

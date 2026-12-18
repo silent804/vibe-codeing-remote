@@ -585,6 +585,21 @@ class TestPaletteResilienceAndSync(unittest.TestCase):
         self.assertEqual(palette.query, "usage")
         self.assertEqual(palette.snapshot()["items"][0]["command"], "usage")
 
+    def test_all_tab_deduplicates_identical_prefix_and_command_across_sources(self) -> None:
+        cfg = AppConfig(macros=[], skill_prefix="$")
+        dups = [
+            DiscoveredCommand(id="claude:/ask-matt", label="/ask-matt", command="ask-matt", prefix="/", source="claude"),
+            DiscoveredCommand(id="opencode:ask-matt", label="ask-matt", command="ask-matt", prefix="", source="opencode"),
+            DiscoveredCommand(id="antigravity:/ask-matt", label="/ask-matt", command="ask-matt", prefix="/", source="antigravity"),
+        ]
+        palette = PaletteController(config=cfg, discovered_commands=dups)
+        palette.open()
+        palette.set_tab("all")
+        items = palette.snapshot()["items"]
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["command"], "ask-matt")
+        self.assertEqual(items[0]["prefix"], "$")
+
 
 if __name__ == "__main__":
     unittest.main()

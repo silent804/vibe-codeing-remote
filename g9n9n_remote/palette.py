@@ -407,33 +407,40 @@ class PaletteController:
     ]:
         by_id: dict[str, tuple[DiscoveredCommand, CommandMacro | None]] = {}
         ordered: list[tuple[DiscoveredCommand, CommandMacro | None]] = []
+        seen_keys: set[tuple[str, str]] = set()
 
         global_prefix = self._config.skill_prefix
         for macro in self._config.macros:
             cmd = _macro_to_discovered(macro, global_prefix)
             entry = (cmd, macro)
             by_id[macro.id] = entry
-            ordered.append(entry)
+            key = (cmd.prefix, cmd.command.lower())
+            if key not in seen_keys:
+                seen_keys.add(key)
+                ordered.append(entry)
 
         for cmd in self._discovered:
-            if cmd.id not in by_id:
-                eff_prefix = _effective_prefix(cmd.source, cmd.prefix, global_prefix)
-                eff_cmd = (
-                    cmd
-                    if eff_prefix == cmd.prefix
-                    else DiscoveredCommand(
-                        id=cmd.id,
-                        label=f"{eff_prefix}{cmd.command}",
-                        command=cmd.command,
-                        prefix=eff_prefix,
-                        source=cmd.source,
-                        description=cmd.description,
-                        aliases=cmd.aliases,
-                        auto_enter=cmd.auto_enter,
-                    )
+            eff_prefix = _effective_prefix(cmd.source, cmd.prefix, global_prefix)
+            eff_cmd = (
+                cmd
+                if eff_prefix == cmd.prefix
+                else DiscoveredCommand(
+                    id=cmd.id,
+                    label=f"{eff_prefix}{cmd.command}",
+                    command=cmd.command,
+                    prefix=eff_prefix,
+                    source=cmd.source,
+                    description=cmd.description,
+                    aliases=cmd.aliases,
+                    auto_enter=cmd.auto_enter,
                 )
-                entry = (eff_cmd, None)
+            )
+            entry = (eff_cmd, None)
+            if cmd.id not in by_id:
                 by_id[cmd.id] = entry
+            key = (eff_cmd.prefix, eff_cmd.command.lower())
+            if key not in seen_keys:
+                seen_keys.add(key)
                 ordered.append(entry)
 
         return by_id, ordered

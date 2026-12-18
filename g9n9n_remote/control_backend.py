@@ -28,6 +28,7 @@ from g9n9n_remote.mic_switcher import (
     set_default_source,
     toggle_microphone,
 )
+from g9n9n_remote.palette import PaletteController
 from g9n9n_remote.system import CommandRunner
 
 MANAGED_SERVICES: tuple[str, ...] = ("atvvoice.service", "g9n9n-remote.service")
@@ -63,6 +64,7 @@ class ControlBackend:
         hex_finder: Callable[[], str | None] | None = None,
         atvvoice_finder: Callable[[], str | None] | None = None,
         uinput_path: str = "/dev/uinput",
+        palette: PaletteController | None = None,
     ) -> None:
         self.runner = runner
         self.config_path = Path(config_path)
@@ -71,6 +73,7 @@ class ControlBackend:
         self._hex_finder = hex_finder or find_hex_binary
         self._atvvoice_finder = atvvoice_finder or _find_atvvoice_binary
         self._uinput_path = uinput_path
+        self._palette = palette
         self._config_lock = threading.Lock()
 
     def get_status(self) -> dict[str, Any]:
@@ -132,6 +135,8 @@ class ControlBackend:
 
             save_config(config, self.config_path)
             write_atvvoice_env(config, self.env_path)
+            if self._palette is not None:
+                self._palette.update_config(config)
 
         restarted: dict[str, bool] = {}
         for service in MANAGED_SERVICES:
@@ -196,3 +201,39 @@ class ControlBackend:
             "logs": result.stdout,
             "stderr": result.stderr.strip(),
         }
+
+    def _get_palette_controller(self) -> PaletteController:
+        if self._palette is None:
+            with self._config_lock:
+                if self._palette is None:
+                    self._palette = PaletteController(config=load_config(self.config_path))
+        return self._palette
+
+    def get_palette(self) -> dict[str, Any]:
+        """Return the current Quick Command Palette state snapshot."""
+        return self._get_palette_controller().snapshot()
+
+    def palette_action(self, action: str, query: str | None = None) -> dict[str, Any]:
+        """Execute a Quick Command Palette navigation or confirmation action."""
+        palette = self._get_palette_controller()
+        if action == "open":
+            palette.open()
+        elif action == "close":
+            palette.close()
+        elif action == "toggle":
+            palette.toggle()
+        elif action == "next_tab":
+            palette.next_tab()
+        elif action == "prev_tab":
+            palette.prev_tab()
+        elif action == "move_up":
+            palette.move_up()
+        elif action == "move_down":
+            palette.move_down()
+        elif action == "set_query":
+            palette.set_query("" if query is None else query)
+        elif action == "confirm":
+            palette.confirm()
+        else:
+            raise ValueError(f"Unsupported palette action {action!r}")
+        return palette.snapshot()

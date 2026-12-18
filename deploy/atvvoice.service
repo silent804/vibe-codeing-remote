@@ -1,0 +1,17 @@
+[Unit]
+Description=ATVVoice BLE Audio Bridge for G9N9N Remote
+After=pipewire.service pipewire-pulse.service bluetooth.target
+Wants=pipewire.service
+
+[Service]
+Type=simple
+# Replace 70:4f:08:22:19:86 with your G9N9N Bluetooth MAC address,
+# or override G9N9N_MAC in ~/.config/atvvoice/env.
+Environment="G9N9N_MAC=70:4f:08:22:19:86"
+EnvironmentFile=-%h/.config/atvvoice/env
+ExecStart=%h/.local/bin/atvvoice --mac ${G9N9N_MAC}
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

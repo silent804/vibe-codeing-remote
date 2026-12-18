@@ -1,0 +1,12 @@
+[Unit]
+Description=G9N9N Chromecast Remote Key Mapper Daemon
+After=graphical-session.target bluetooth.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/g9n9n-remote
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

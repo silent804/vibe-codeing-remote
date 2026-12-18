@@ -1,0 +1,5 @@
+# Allow non-root users (via uaccess or the input group) to read G9N9N HID events
+# and create virtual keyboard devices via /dev/uinput.
+
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{id/vendor}=="18d1", ATTRS{id/product}=="9450", GROUP="input", MODE="0660", TAG+="uaccess"
+KERNEL=="uinput", SUBSYSTEM=="misc", OPTIONS+="static_node=uinput", GROUP="input", MODE="0660", TAG+="uaccess"

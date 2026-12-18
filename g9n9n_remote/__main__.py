@@ -8,7 +8,7 @@ import signal
 import subprocess
 import threading
 
-from g9n9n_remote.atvvoice_dbus import watch_atvvoice_mic
+from g9n9n_remote.atvvoice_dbus import reopen_atvvoice_mic, watch_atvvoice_mic
 from g9n9n_remote.config import load_config
 from g9n9n_remote.daemon import run_daemon
 from g9n9n_remote.evdev_adapter import (
@@ -17,6 +17,8 @@ from g9n9n_remote.evdev_adapter import (
     list_evdev_devices,
 )
 from g9n9n_remote.mapper import KeyMapper
+from g9n9n_remote.system import SubprocessCommandRunner
+from g9n9n_remote.voice_controller import VoiceController
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -62,20 +64,27 @@ def main() -> int:
 
     config = load_config()
     hex_bin = find_hex_binary() if config.hex_mode in ("auto", "cli") else None
+    voice_controller: VoiceController | None = None
     if hex_bin is not None:
         _LOGGER.info("Using Hex CLI dictation control via %s", hex_bin)
-        voice_handler = make_hex_voice_handler(hex_bin)
+        runner = SubprocessCommandRunner()
+        voice_controller = VoiceController(
+            voice_mode=config.voice_mode,
+            auto_reopen=config.auto_reopen,
+            max_recording_s=config.max_recording_s,
+            on_dictation=make_hex_voice_handler(hex_bin),
+            on_reopen_mic=lambda: reopen_atvvoice_mic(runner),
+        )
     else:
         _LOGGER.info("Using %s hotkey fallback for voice control", config.hex_hotkey)
-        voice_handler = None
 
     sink = EvdevUInputSink()
     stop_event = threading.Event()
     dbus_thread: threading.Thread | None = None
-    if voice_handler is not None:
+    if voice_controller is not None:
         dbus_thread = threading.Thread(
             target=watch_atvvoice_mic,
-            args=(voice_handler, stop_event),
+            args=(voice_controller.handle_atvvoice_state, stop_event),
             daemon=True,
         )
         dbus_thread.start()
@@ -89,7 +98,10 @@ def main() -> int:
             mapper_factory=lambda: KeyMapper.from_config(
                 sink,
                 config,
-                on_voice_active=voice_handler,
+                on_voice_active=(
+                    None if voice_controller is None else voice_controller.handle_button_event
+                ),
+                on_tick=None if voice_controller is None else voice_controller.tick,
             ),
         )
     except KeyboardInterrupt:

@@ -135,6 +135,7 @@ class KeyMapper:
         on_switch_mic: Callable[[], None] | None = None,
         switch_mic_codes: Iterable[int] = (),
         back_short_action: KeyCombo | None = None,
+        on_tick: Callable[[float], None] | None = None,
     ) -> None:
         self._sink = sink
         self._key_map = dict(DEFAULT_KEY_MAP) if key_map is None else dict(key_map)
@@ -143,6 +144,7 @@ class KeyMapper:
         self._on_switch_mic = on_switch_mic
         self._switch_mic_codes = frozenset(switch_mic_codes)
         self._back_short_action = back_short_action or KeyCombo(key=KEY_ESC)
+        self._on_tick = on_tick
         self._pressed_keys: list[int] = []
         self._back_pressed_at: float | None = None
         self._back_long_triggered = False
@@ -156,6 +158,7 @@ class KeyMapper:
         *,
         on_voice_active: Callable[[bool], None] | None = None,
         on_switch_mic: Callable[[], None] | None = None,
+        on_tick: Callable[[float], None] | None = None,
     ) -> KeyMapper:
         """Build a KeyMapper configured from an AppConfig instance."""
         key_map: dict[int, KeyMapping] = dict(DEFAULT_KEY_MAP)
@@ -193,6 +196,7 @@ class KeyMapper:
             on_switch_mic=on_switch_mic,
             switch_mic_codes=switch_mic_codes,
             back_short_action=back_short,
+            on_tick=on_tick,
         )
 
     def handle_event(self, event: KeyEvent) -> None:
@@ -244,6 +248,8 @@ class KeyMapper:
         ):
             self._emit_tap(CTRL_C_COMBO)
             self._back_long_triggered = True
+        if self._on_tick is not None:
+            self._on_tick(now)
 
     def release_all(self) -> None:
         """Release all currently pressed virtual keys and modifiers in reverse order."""

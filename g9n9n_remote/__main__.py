@@ -2,10 +2,7 @@
 
 from collections.abc import Callable
 import logging
-import os
-import shutil
 import signal
-import subprocess
 import threading
 
 from g9n9n_remote.atvvoice_dbus import reopen_atvvoice_mic, watch_atvvoice_mic
@@ -16,6 +13,7 @@ from g9n9n_remote.evdev_adapter import (
     EvdevUInputSink,
     list_evdev_devices,
 )
+from g9n9n_remote.hex_vocab import find_hex_binary, make_hex_voice_handler
 from g9n9n_remote.macro_runner import CommandMacroRunner
 from g9n9n_remote.mapper import KeyMapper
 from g9n9n_remote.mic_switcher import toggle_microphone
@@ -24,57 +22,6 @@ from g9n9n_remote.system import CommandRunner, SubprocessCommandRunner
 from g9n9n_remote.voice_controller import VoiceController
 
 _LOGGER = logging.getLogger(__name__)
-
-
-def find_hex_binary() -> str | None:
-    """Locate the Hex CLI binary if installed on this machine."""
-    which_hex = shutil.which("hex")
-    if which_hex:
-        return which_hex
-    local_hex = os.path.expanduser("~/.local/bin/hex")
-    if os.path.isfile(local_hex) and os.access(local_hex, os.X_OK):
-        return local_hex
-    return None
-
-
-def make_hex_voice_handler(
-    hex_bin: str,
-    runner: CommandRunner | None = None,
-    *,
-    print_mode_fn: Callable[[], bool] | None = None,
-    on_transcript: Callable[[str], None] | None = None,
-) -> Callable[[bool], None]:
-    """Return a callback that starts/stops Hex dictation directly via CLI."""
-    active_runner = runner if runner is not None else SubprocessCommandRunner()
-
-    def _stop_and_print() -> None:
-        result = active_runner.run([hex_bin, "dictation", "stop", "--print"], timeout=15.0)
-        transcript = result.stdout.strip().strip(" \t\r\n.,?!。，、;:\"'`")
-        if result.ok and transcript and on_transcript is not None:
-            on_transcript(transcript)
-        elif not result.ok and result.returncode != 4:
-            _LOGGER.warning(
-                "Hex dictation stop --print failed (rc=%s): %s",
-                result.returncode,
-                result.stderr.strip(),
-            )
-
-    def _on_voice_active(active: bool) -> None:
-        if not active and print_mode_fn is not None and print_mode_fn():
-            threading.Thread(target=_stop_and_print, daemon=True).start()
-            return
-        action = "start" if active else "stop"
-        try:
-            subprocess.Popen(
-                [hex_bin, "dictation", action],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                start_new_session=True,
-            )
-        except OSError as exc:
-            _LOGGER.warning("Failed to invoke %s dictation %s: %s", hex_bin, action, exc)
-
-    return _on_voice_active
 
 
 def make_switch_mic_handler(runner: CommandRunner | None = None) -> Callable[[], None]:

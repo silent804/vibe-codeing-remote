@@ -1,14 +1,64 @@
-"""Hex voice engine vocabulary extraction and CLI synchronization."""
+"""Hex voice engine CLI adapter: binary discovery, dictation control, and vocabulary sync."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 import json
+import logging
 import re
+import subprocess
+import threading
 from typing import Any
 
-from g9n9n_remote.system import CommandRunner, SubprocessCommandRunner
+from g9n9n_remote.system import CommandRunner, SubprocessCommandRunner, find_binary
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def find_hex_binary() -> str | None:
+    """Locate the Hex CLI binary if installed on this machine."""
+    return find_binary("hex")
+
+
+def make_hex_voice_handler(
+    hex_bin: str,
+    runner: CommandRunner | None = None,
+    *,
+    print_mode_fn: Callable[[], bool] | None = None,
+    on_transcript: Callable[[str], None] | None = None,
+) -> Callable[[bool], None]:
+    """Return a callback that starts/stops Hex dictation directly via CLI."""
+    active_runner = runner if runner is not None else SubprocessCommandRunner()
+
+    def _stop_and_print() -> None:
+        result = active_runner.run([hex_bin, "dictation", "stop", "--print"], timeout=15.0)
+        transcript = result.stdout.strip().strip(" \t\r\n.,?!。，、;:\"'`")
+        if result.ok and transcript and on_transcript is not None:
+            on_transcript(transcript)
+        elif not result.ok and result.returncode != 4:
+            _LOGGER.warning(
+                "Hex dictation stop --print failed (rc=%s): %s",
+                result.returncode,
+                result.stderr.strip(),
+            )
+
+    def _on_voice_active(active: bool) -> None:
+        if not active and print_mode_fn is not None and print_mode_fn():
+            threading.Thread(target=_stop_and_print, daemon=True).start()
+            return
+        action = "start" if active else "stop"
+        try:
+            subprocess.Popen(
+                [hex_bin, "dictation", action],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+        except OSError as exc:
+            _LOGGER.warning("Failed to invoke %s dictation %s: %s", hex_bin, action, exc)
+
+    return _on_voice_active
 
 _LINE_TERM_SPLIT_RE = re.compile(r"\s*(?:->|:|\(|\t|\s{2,})\s*")
 

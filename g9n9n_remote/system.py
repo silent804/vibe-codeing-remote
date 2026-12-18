@@ -5,8 +5,20 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 import os
+import shutil
 import subprocess
 from typing import Protocol
+
+
+def find_binary(name: str) -> str | None:
+    """Locate an executable in PATH or ~/.local/bin/<name>."""
+    found = shutil.which(name)
+    if found:
+        return found
+    local_bin = os.path.expanduser(f"~/.local/bin/{name}")
+    if os.path.isfile(local_bin) and os.access(local_bin, os.X_OK):
+        return local_bin
+    return None
 
 
 @dataclass(frozen=True, slots=True)

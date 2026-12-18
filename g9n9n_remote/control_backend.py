@@ -6,11 +6,9 @@ from collections.abc import Callable
 from dataclasses import asdict
 import os
 from pathlib import Path
-import shutil
 import threading
 from typing import Any
 
-from g9n9n_remote.__main__ import find_hex_binary
 from g9n9n_remote.config import (
     DEFAULT_ATVVOICE_ENV_PATH,
     DEFAULT_CONFIG_PATH,
@@ -22,7 +20,7 @@ from g9n9n_remote.config import (
 )
 from g9n9n_remote.discovery import InputDeviceInfo, find_g9n9n_devices
 from g9n9n_remote.evdev_adapter import EvdevUInputSink, list_evdev_devices
-from g9n9n_remote.hex_vocab import sync_hex_vocabulary
+from g9n9n_remote.hex_vocab import find_hex_binary, sync_hex_vocabulary
 from g9n9n_remote.macro_runner import CommandMacroRunner
 from g9n9n_remote.mapper import ACTION_MAP, BUTTON_KEYCODES
 from g9n9n_remote.mic_switcher import (
@@ -38,7 +36,7 @@ from g9n9n_remote.skill_discovery import (
     filter_commands,
     serialize_command,
 )
-from g9n9n_remote.system import CommandRunner
+from g9n9n_remote.system import CommandRunner, find_binary
 
 MANAGED_SERVICES: tuple[str, ...] = ("atvvoice.service", "g9n9n-remote.service")
 
@@ -48,16 +46,6 @@ def _validate_service(service: str) -> str:
         allowed = ", ".join(MANAGED_SERVICES)
         raise ValueError(f"Unsupported service {service!r}; expected one of: {allowed}")
     return service
-
-
-def _find_atvvoice_binary() -> str | None:
-    which_atv = shutil.which("atvvoice")
-    if which_atv:
-        return which_atv
-    local_atv = os.path.expanduser("~/.local/bin/atvvoice")
-    if os.path.isfile(local_atv) and os.access(local_atv, os.X_OK):
-        return local_atv
-    return None
 
 
 class _LazyUInputSink:
@@ -106,7 +94,7 @@ class ControlBackend:
         self.env_path = Path(env_path)
         self._device_lister = device_lister or list_evdev_devices
         self._hex_finder = hex_finder or find_hex_binary
-        self._atvvoice_finder = atvvoice_finder or _find_atvvoice_binary
+        self._atvvoice_finder = atvvoice_finder or (lambda: find_binary("atvvoice"))
         self._uinput_path = uinput_path
         self._palette = palette
         self._palette_state_path = (

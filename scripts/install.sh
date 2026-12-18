@@ -2,8 +2,8 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-UDEV_RULE_SRC="$REPO_ROOT/deploy/99-g9n9n-remote.rules"
-UDEV_RULE_DST="/etc/udev/rules.d/99-g9n9n-remote.rules"
+UDEV_RULE_SRC="$REPO_ROOT/deploy/60-g9n9n-remote.rules"
+UDEV_RULE_DST="/etc/udev/rules.d/60-g9n9n-remote.rules"
 SYSTEMD_USER_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 LOCAL_BIN_DIR="$HOME/.local/bin"
 VENV_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/g9n9n-remote/venv"
@@ -26,14 +26,15 @@ require_cmd() {
 require_cmd python3
 require_cmd systemctl
 
-info "Installing udev rules (requires sudo)..."
-sudo install -m 0644 "$UDEV_RULE_SRC" "$UDEV_RULE_DST"
-sudo udevadm control --reload-rules
-sudo udevadm trigger --subsystem-match=input --subsystem-match=misc
-
 info "Loading uinput kernel module and enabling persistence on boot..."
 sudo modprobe uinput
 printf 'uinput\n' | sudo tee /etc/modules-load.d/uinput.conf >/dev/null
+
+info "Installing udev rules (requires sudo)..."
+sudo rm -f /etc/udev/rules.d/99-g9n9n-remote.rules
+sudo install -m 0644 "$UDEV_RULE_SRC" "$UDEV_RULE_DST"
+sudo udevadm control --reload-rules
+sudo udevadm trigger --subsystem-match=input --subsystem-match=misc
 
 CURRENT_USER="${USER:-$(id -un)}"
 if ! id -nG "$CURRENT_USER" | grep -qw input; then

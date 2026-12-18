@@ -22,8 +22,8 @@ class TestPackagingAndDeploy(unittest.TestCase):
         )
 
     def test_udev_rules_grant_access_to_g9n9n_and_uinput(self) -> None:
-        rules_path = ROOT / "deploy" / "99-g9n9n-remote.rules"
-        self.assertTrue(rules_path.is_file(), "deploy/99-g9n9n-remote.rules must exist")
+        rules_path = ROOT / "deploy" / "60-g9n9n-remote.rules"
+        self.assertTrue(rules_path.is_file(), "deploy/60-g9n9n-remote.rules must exist")
         content = rules_path.read_text(encoding="utf-8")
         self.assertIn("18d1", content)
         self.assertIn("9450", content)

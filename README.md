@@ -78,7 +78,7 @@ Run the installer from the repository root:
 ```
 
 What `scripts/install.sh` does:
-- Installs `deploy/99-g9n9n-remote.rules` to `/etc/udev/rules.d/99-g9n9n-remote.rules` (`uaccess` + `input` group permissions for `18d1:9450` and `/dev/uinput`).
+- Installs `deploy/60-g9n9n-remote.rules` to `/etc/udev/rules.d/60-g9n9n-remote.rules` (`uaccess` + `input` group permissions for `18d1:9450` and `/dev/uinput`).
 - Loads the `uinput` kernel module and persists it in `/etc/modules-load.d/uinput.conf`.
 - Installs `g9n9n-remote` via `pipx` (or a dedicated venv at `~/.local/share/g9n9n-remote/venv`) and exposes `~/.local/bin/g9n9n-remote`.
 - Installs `deploy/g9n9n-remote.service` and `deploy/atvvoice.service` into `~/.config/systemd/user/`, reloads `systemd --user`, and enables `g9n9n-remote.service` (plus `atvvoice.service` if `~/.local/bin/atvvoice` is present).

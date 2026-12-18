@@ -173,6 +173,24 @@ class TestMicSwitcherCommands(unittest.TestCase):
         self.assertEqual(len(runner.calls), 2)
         self.assertEqual(runner.calls[1][0], ("wpctl", "set-default", "48"))
 
+    def test_toggle_prefers_digital_microphone_over_stereo_jack(self) -> None:
+        wpctl_with_stereo_and_digital = """\
+Audio
+ ├─ Sources:
+ │      63. HDA Audio Stereo Microphone [vol: 1.00]
+ │      64. HDA Audio Digital Microphone [vol: 0.70]
+ │  *  103. Chromecast Remote [vol: 1.00]
+"""
+        runner = ScriptedCommandRunner(
+            [
+                CommandResult(args=("wpctl", "status"), returncode=0, stdout=wpctl_with_stereo_and_digital, stderr=""),
+                CommandResult(args=("wpctl", "set-default", "64"), returncode=0, stdout="", stderr=""),
+            ]
+        )
+        target = toggle_microphone(runner, notify=False)
+        self.assertEqual(target.node_id, 64)
+        self.assertIn("Digital Microphone", target.name)
+
     def test_toggle_microphone_raises_when_remote_missing(self) -> None:
         no_remote = """\
 Audio

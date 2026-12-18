@@ -84,6 +84,16 @@ def set_default_source(runner: CommandRunner, node_id: int) -> None:
         raise MicSwitcherError(f"Failed to set default source {node_id}: {detail}")
 
 
+def _select_preferred_local_source(local_sources: list[PipeWireSource]) -> PipeWireSource:
+    """Prefer built-in digital/internal microphones over analog/jack inputs."""
+    preferred_tokens = ("digital microphone", "internal", "built-in", "array")
+    for source in local_sources:
+        lowered = source.name.lower()
+        if any(token in lowered for token in preferred_tokens):
+            return source
+    return local_sources[0]
+
+
 def toggle_microphone(runner: CommandRunner, notify: bool = True) -> PipeWireSource:
     """Toggle between the remote mic and primary non-remote PC mic."""
     sources = list_pipewire_sources(runner)
@@ -97,7 +107,7 @@ def toggle_microphone(runner: CommandRunner, notify: bool = True) -> PipeWireSou
     if current is not None and current.is_remote:
         if not local_sources:
             raise MicSwitcherError("No non-remote PC microphone available to switch to")
-        target = local_sources[0]
+        target = _select_preferred_local_source(local_sources)
     else:
         if not remote_sources:
             raise MicSwitcherError("Chromecast Remote microphone not found in PipeWire sources")

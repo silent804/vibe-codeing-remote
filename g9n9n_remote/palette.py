@@ -23,12 +23,22 @@ from g9n9n_remote.skill_discovery import (
 PALETTE_TABS: tuple[str, ...] = ("pinned", "recent", "all")
 
 
-def _macro_to_discovered(macro: CommandMacro) -> DiscoveredCommand:
+def _effective_prefix(source: str, item_prefix: str, global_skill_prefix: str) -> str:
+    if source != "builtin" and global_skill_prefix != "auto":
+        return global_skill_prefix
+    return item_prefix
+
+
+def _macro_to_discovered(
+    macro: CommandMacro,
+    global_skill_prefix: str = "auto",
+) -> DiscoveredCommand:
+    prefix = _effective_prefix(macro.source, macro.prefix, global_skill_prefix)
     return DiscoveredCommand(
         id=macro.id,
-        label=macro.label,
+        label=f"{prefix}{macro.command}" if macro.label == f"{macro.prefix}{macro.command}" else macro.label,
         command=macro.command,
-        prefix=macro.prefix,
+        prefix=prefix,
         source=macro.source,
         description="",
         aliases=tuple(macro.aliases),
@@ -251,6 +261,7 @@ class PaletteController:
             idx = min(max(self._selected_index, 0), len(items) - 1)
             selected_cmd, macro = items[idx]
             target_macro = macro if macro is not None else _discovered_to_macro(selected_cmd)
+            skill_prefix = self._config.skill_prefix
             self._is_open = False
             self._selected_index = 0
             self._query = ""
@@ -263,13 +274,23 @@ class PaletteController:
         executed_ok = False
         if runner is not None:
             try:
-                runner.execute(target_macro)
+                runner.execute(target_macro, global_skill_prefix=skill_prefix)
                 executed_ok = True
             except Exception as exc:
                 print(f"Palette macro execution failed: {exc}", file=sys.stderr)
         elif on_execute is not None:
             try:
-                on_execute(target_macro)
+                effective_macro = CommandMacro(
+                    id=target_macro.id,
+                    label=target_macro.label,
+                    command=target_macro.command,
+                    prefix=_effective_prefix(target_macro.source, target_macro.prefix, skill_prefix),
+                    auto_enter=target_macro.auto_enter,
+                    pinned=target_macro.pinned,
+                    aliases=list(target_macro.aliases),
+                    source=target_macro.source,
+                )
+                on_execute(effective_macro)
                 executed_ok = True
             except Exception as exc:
                 print(f"Palette macro execution failed: {exc}", file=sys.stderr)
@@ -347,15 +368,31 @@ class PaletteController:
         by_id: dict[str, tuple[DiscoveredCommand, CommandMacro | None]] = {}
         ordered: list[tuple[DiscoveredCommand, CommandMacro | None]] = []
 
+        global_prefix = self._config.skill_prefix
         for macro in self._config.macros:
-            cmd = _macro_to_discovered(macro)
+            cmd = _macro_to_discovered(macro, global_prefix)
             entry = (cmd, macro)
             by_id[macro.id] = entry
             ordered.append(entry)
 
         for cmd in self._discovered:
             if cmd.id not in by_id:
-                entry = (cmd, None)
+                eff_prefix = _effective_prefix(cmd.source, cmd.prefix, global_prefix)
+                eff_cmd = (
+                    cmd
+                    if eff_prefix == cmd.prefix
+                    else DiscoveredCommand(
+                        id=cmd.id,
+                        label=f"{eff_prefix}{cmd.command}",
+                        command=cmd.command,
+                        prefix=eff_prefix,
+                        source=cmd.source,
+                        description=cmd.description,
+                        aliases=cmd.aliases,
+                        auto_enter=cmd.auto_enter,
+                    )
+                )
+                entry = (eff_cmd, None)
                 by_id[cmd.id] = entry
                 ordered.append(entry)
 

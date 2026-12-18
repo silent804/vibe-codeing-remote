@@ -20,10 +20,25 @@ from g9n9n_remote.system import CommandRunner
 MAX_RECENT_MACROS = 15
 
 
-def format_macro_text(macro: CommandMacro) -> str:
+def resolve_macro_prefix(
+    macro: CommandMacro,
+    global_skill_prefix: str = "auto",
+) -> str:
+    """Return the effective prefix for a macro given the global skill_prefix setting."""
+    if macro.source != "builtin" and global_skill_prefix != "auto":
+        return global_skill_prefix
+    return macro.prefix
+
+
+def format_macro_text(
+    macro: CommandMacro,
+    *,
+    global_skill_prefix: str = "auto",
+) -> str:
     """Assemble macro prefix and command without duplicating an existing prefix."""
-    if macro.prefix and not macro.command.startswith(macro.prefix):
-        return f"{macro.prefix}{macro.command}"
+    prefix = resolve_macro_prefix(macro, global_skill_prefix)
+    if prefix and not macro.command.startswith(prefix):
+        return f"{prefix}{macro.command}"
     return macro.command
 
 
@@ -58,10 +73,15 @@ class CommandMacroRunner:
         self._on_mru_update = on_mru_update
         self._lock = threading.Lock()
 
-    def execute(self, macro: CommandMacro) -> None:
+    def execute(
+        self,
+        macro: CommandMacro,
+        *,
+        global_skill_prefix: str = "auto",
+    ) -> None:
         """Copy the formatted macro command to Wayland clipboard, paste it, and update MRU."""
         with self._lock:
-            text = format_macro_text(macro)
+            text = format_macro_text(macro, global_skill_prefix=global_skill_prefix)
             result = self._runner.run(["wl-copy", "--", text])
             if not result.ok:
                 detail = result.stderr.strip() or f"exit status {result.returncode}"

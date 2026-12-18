@@ -362,6 +362,13 @@ _HTML_PAGE = """<!DOCTYPE html>
       <h2>
         Command Macros &amp; Skill Discovery
         <div class="toolbar" style="margin:0;">
+          <label for="skill_prefix" style="margin:0;font-size:0.85rem;color:var(--muted);">Global Skill Prefix</label>
+          <select id="skill_prefix" style="width:auto;margin:0;">
+            <option value="auto">Auto (by source)</option>
+            <option value="/">/ (Claude / Antigravity)</option>
+            <option value="$">$ (Codex CLI)</option>
+            <option value="">(none / natural)</option>
+          </select>
           <button type="button" id="syncHexVocabBtn">Sync to Hex Vocabulary</button>
         </div>
       </h2>
@@ -577,6 +584,7 @@ _HTML_PAGE = """<!DOCTYPE html>
           document.getElementById(key).value = cfg[key];
         }
         document.getElementById("auto_reopen").checked = Boolean(cfg.auto_reopen);
+        document.getElementById("skill_prefix").value = cfg.skill_prefix ?? "auto";
         renderMappings(cfg);
       } catch (err) {
         notify("Config error: " + err.message, true);
@@ -600,6 +608,7 @@ _HTML_PAGE = """<!DOCTYPE html>
           hex_mode: document.getElementById("hex_mode").value,
           hex_hotkey: document.getElementById("hex_hotkey").value.trim(),
           long_press_threshold_s: parseFloat(document.getElementById("long_press_threshold_s").value),
+          skill_prefix: document.getElementById("skill_prefix").value,
           button_mappings: mappings,
         };
         await api("/api/config", {
@@ -961,6 +970,19 @@ _HTML_PAGE = """<!DOCTYPE html>
 
     document.getElementById("toggleMicBtn").addEventListener("click", () => switchMic(null));
     document.getElementById("saveConfigBtn").addEventListener("click", saveConfig);
+    document.getElementById("skill_prefix").addEventListener("change", async (ev) => {
+      try {
+        await api("/api/config", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({ skill_prefix: ev.target.value }),
+        });
+        notify("Global skill prefix updated.");
+        await loadPalette();
+      } catch (err) {
+        notify("Failed to update skill prefix: " + err.message, true);
+      }
+    });
     document.getElementById("restartAtvvoiceBtn").addEventListener("click", () => restartService("atvvoice.service"));
     document.getElementById("restartMapperBtn").addEventListener("click", () => restartService("g9n9n-remote.service"));
     document.getElementById("refreshLogsBtn").addEventListener("click", loadLogs);

@@ -86,7 +86,7 @@ def make_macro_handler(
             return
         with lock:
             try:
-                macro_runner.execute(macro)
+                macro_runner.execute(macro, global_skill_prefix=config.skill_prefix)
             except Exception as exc:
                 _LOGGER.warning("Failed to execute macro %r: %s", macro_id, exc)
 

@@ -14,7 +14,7 @@ from g9n9n_remote.keycodes import (
     KEY_STATE_RELEASE,
     KEY_V,
 )
-from g9n9n_remote.macro_runner import CommandMacroRunner
+from g9n9n_remote.macro_runner import CommandMacroRunner, format_macro_text
 from g9n9n_remote.system import CommandResult
 
 
@@ -182,6 +182,15 @@ class TestCommandMacroRunner(unittest.TestCase):
 
         self.assertFalse(runner.overlap_detected)
         self.assertEqual(len(sink.events_by_syn), 4)
+
+    def test_global_skill_prefix_overrides_non_builtin_macros_only(self) -> None:
+        builtin = CommandMacro(id="usage", label="Usage", command="usage", prefix="/", source="builtin")
+        skill = CommandMacro(id="grill", label="Grill", command="grill-me", prefix="/", source="claude")
+
+        self.assertEqual(format_macro_text(builtin, global_skill_prefix="$"), "/usage")
+        self.assertEqual(format_macro_text(skill, global_skill_prefix="$"), "$grill-me")
+        self.assertEqual(format_macro_text(skill, global_skill_prefix=""), "grill-me")
+        self.assertEqual(format_macro_text(skill, global_skill_prefix="auto"), "/grill-me")
 
 
 if __name__ == "__main__":

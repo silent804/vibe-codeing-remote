@@ -17,6 +17,7 @@ DEFAULT_ATVVOICE_ENV_PATH = Path.home() / ".config" / "atvvoice" / "env"
 
 VALID_VOICE_MODES = ("hold_to_talk", "toggle")
 VALID_HEX_MODES = ("auto", "cli", "hotkey")
+VALID_SKILL_PREFIXES = ("auto", "/", "$", "")
 _MAC_RE = re.compile(r"^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$")
 VALID_BUTTONS = frozenset(BUTTON_KEYCODES) | {"back"}
 VALID_ACTIONS = frozenset(ACTION_MAP) | {"switch_mic", "none"}
@@ -179,6 +180,7 @@ class AppConfig:
     long_press_threshold_s: float = 0.5
     hex_mode: str = "auto"
     hex_hotkey: str = "Ctrl+Alt+Space"
+    skill_prefix: str = "auto"
     button_mappings: dict[str, str] = field(default_factory=_default_button_mappings)
     macros: list[CommandMacro] = field(default_factory=_default_macros)
     recent_macro_ids: list[str] = field(default_factory=list)
@@ -221,6 +223,10 @@ class AppConfig:
         if not isinstance(self.hex_hotkey, str) or not self.hex_hotkey.strip():
             raise ValueError("hex_hotkey must be a non-empty string")
         self.hex_hotkey = self.hex_hotkey.strip()
+        if self.skill_prefix not in VALID_SKILL_PREFIXES:
+            raise ValueError(
+                f"skill_prefix must be one of {VALID_SKILL_PREFIXES}, got {self.skill_prefix!r}"
+            )
 
         if not isinstance(self.button_mappings, dict):
             raise TypeError("button_mappings must be a dict")
@@ -278,6 +284,7 @@ class AppConfig:
             ),
             hex_mode=data.get("hex_mode", defaults.hex_mode),
             hex_hotkey=data.get("hex_hotkey", defaults.hex_hotkey),
+            skill_prefix=data.get("skill_prefix", defaults.skill_prefix),
             button_mappings=data.get("button_mappings", defaults.button_mappings),
             macros=(
                 defaults.macros

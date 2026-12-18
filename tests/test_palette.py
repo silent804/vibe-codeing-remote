@@ -484,17 +484,17 @@ class TestPaletteResilienceAndSync(unittest.TestCase):
         mapper.handle_event(KeyEvent(code=KEY_DOWN, value=KEY_STATE_PRESS, timestamp=1.0))
         self.assertEqual(palette.selected_index, 1)
 
-        # Before delay (0.35s), tick should not repeat
-        mapper.tick(1.2)
+        # Before delay (0.45s), tick should not repeat
+        mapper.tick(1.3)
         self.assertEqual(palette.selected_index, 1)
 
         # After delay, tick repeats
-        mapper.tick(1.4)
+        mapper.tick(1.5)
         self.assertEqual(palette.selected_index, 2)
 
         # Release stops repeating
-        mapper.handle_event(KeyEvent(code=KEY_DOWN, value=KEY_STATE_RELEASE, timestamp=1.45))
-        mapper.tick(1.6)
+        mapper.handle_event(KeyEvent(code=KEY_DOWN, value=KEY_STATE_RELEASE, timestamp=1.55))
+        mapper.tick(1.8)
         self.assertEqual(palette.selected_index, 2)
 
 

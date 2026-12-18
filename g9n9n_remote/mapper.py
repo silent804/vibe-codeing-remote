@@ -95,12 +95,7 @@ DEFAULT_KEY_MAP: dict[int, KeyMapping] = {
 }
 
 DEFAULT_LONG_PRESS_THRESHOLD = 0.5
-_PALETTE_REPEAT_DELAY = 0.45
-_PALETTE_REPEAT_INTERVAL = 0.20
 VOICE_KEY_CODES = frozenset({KEY_ASSISTANT, KEY_SEARCH, KEY_VOICECOMMAND})
-PALETTE_NAV_CODES = frozenset(
-    {KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_SELECT, KEY_ENTER, KEY_BACK}
-)
 
 ACTION_MAP: dict[str, KeyMapping] = {
     "up": KEY_UP,
@@ -253,10 +248,6 @@ class KeyMapper:
         self._on_voice_skill = on_voice_skill
         self._voice_skill_codes = frozenset(voice_skill_codes)
         self._voice_skill_active = False
-        self._palette_intercepted_codes: set[int] = set()
-        self._palette_repeat_code: int | None = None
-        self._palette_repeat_started_at: float | None = None
-        self._palette_last_repeat_at: float | None = None
         self._pressed_keys: list[int] = []
         self._back_pressed_at: float | None = None
         self._back_long_triggered = False
@@ -343,12 +334,6 @@ class KeyMapper:
     def handle_event(self, event: KeyEvent) -> None:
         """Process a single KeyEvent and emit mapped virtual key events."""
         if self._on_voice_active is not None and event.code in VOICE_KEY_CODES:
-            if (
-                event.value == KEY_STATE_PRESS
-                and self._palette is not None
-                and self._palette.is_open
-            ):
-                self._palette.enable_voice_capture()
             self._handle_voice_callback(event)
             return
 
@@ -357,16 +342,8 @@ class KeyMapper:
                 self._palette.toggle()
             return
 
-        if self._palette is not None and self._palette.is_open and event.code in PALETTE_NAV_CODES:
-            self._handle_palette_nav(event)
+        if self._palette is not None and self._palette.handle_event(event):
             return
-
-        if event.code in self._palette_intercepted_codes:
-            if event.value == KEY_STATE_RELEASE:
-                self._palette_intercepted_codes.discard(event.code)
-                return
-            if event.value == KEY_STATE_REPEAT:
-                return
 
         if event.code in self._voice_skill_codes:
             if self._on_voice_skill is not None:
@@ -420,22 +397,7 @@ class KeyMapper:
     def tick(self, now: float) -> None:
         """Advance time-based state (e.g. Back button long-press threshold)."""
         if self._palette is not None:
-            self._palette.sync_from_disk()
-            if (
-                self._palette.is_open
-                and self._palette_repeat_code in (KEY_UP, KEY_DOWN)
-                and self._palette_repeat_started_at is not None
-                and self._palette_last_repeat_at is not None
-                and (now - self._palette_repeat_started_at) >= _PALETTE_REPEAT_DELAY
-                and (now - self._palette_last_repeat_at) >= _PALETTE_REPEAT_INTERVAL
-            ):
-                if self._palette_repeat_code == KEY_UP:
-                    self._palette.move_up()
-                else:
-                    self._palette.move_down()
-                self._palette_last_repeat_at = now
-            elif not self._palette.is_open:
-                self._clear_palette_repeat()
+            self._palette.tick(now)
         if (
             self._back_pressed_at is not None
             and not self._back_long_triggered
@@ -446,17 +408,10 @@ class KeyMapper:
         if self._on_tick is not None:
             self._on_tick(now)
 
-    def _clear_palette_repeat(self) -> None:
-        self._palette_repeat_code = None
-        self._palette_repeat_started_at = None
-        self._palette_last_repeat_at = None
-
     def release_all(self) -> None:
         """Release all currently pressed virtual keys and modifiers in reverse order."""
         self._back_pressed_at = None
         self._back_long_triggered = False
-        self._palette_intercepted_codes.clear()
-        self._clear_palette_repeat()
         if self._palette is not None and self._palette.is_open:
             self._palette.close()
         if self._voice_active and self._on_voice_active is not None:
@@ -468,43 +423,6 @@ class KeyMapper:
             self._sink.write_key(code, KEY_STATE_RELEASE)
         self._sink.syn()
         self._pressed_keys.clear()
-
-    def _handle_palette_nav(self, event: KeyEvent) -> None:
-        assert self._palette is not None
-        if event.value == KEY_STATE_RELEASE:
-            self._palette_intercepted_codes.discard(event.code)
-            if event.code == self._palette_repeat_code:
-                self._clear_palette_repeat()
-            return
-        if event.value == KEY_STATE_REPEAT:
-            if event.code == KEY_UP:
-                self._palette.move_up()
-            elif event.code == KEY_DOWN:
-                self._palette.move_down()
-            return
-        if event.value != KEY_STATE_PRESS:
-            return
-        self._palette_intercepted_codes.add(event.code)
-        if event.code == KEY_UP:
-            self._palette.move_up()
-            self._palette_repeat_code = KEY_UP
-            self._palette_repeat_started_at = event.timestamp
-            self._palette_last_repeat_at = event.timestamp
-        elif event.code == KEY_DOWN:
-            self._palette.move_down()
-            self._palette_repeat_code = KEY_DOWN
-            self._palette_repeat_started_at = event.timestamp
-            self._palette_last_repeat_at = event.timestamp
-        elif event.code == KEY_LEFT:
-            self._palette.prev_tab()
-        elif event.code == KEY_RIGHT:
-            self._palette.next_tab()
-        elif event.code in (KEY_SELECT, KEY_ENTER):
-            self._clear_palette_repeat()
-            self._palette.confirm()
-        elif event.code == KEY_BACK:
-            self._clear_palette_repeat()
-            self._palette.close()
 
     def _handle_voice_callback(self, event: KeyEvent) -> None:
         if self._on_voice_active is None:

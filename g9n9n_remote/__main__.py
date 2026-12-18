@@ -160,8 +160,8 @@ def main() -> int:
         )
 
         def _on_dictation(active: bool) -> None:
-            if active and palette.is_open:
-                palette.enable_voice_capture()
+            if active:
+                palette.on_voice_started()
             hex_voice_cb(active)
 
         voice_controller = VoiceController(

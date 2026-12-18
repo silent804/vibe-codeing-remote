@@ -13,6 +13,19 @@ import time
 from typing import Any
 
 from g9n9n_remote.config import AppConfig, CommandMacro
+from g9n9n_remote.events import KeyEvent
+from g9n9n_remote.keycodes import (
+    KEY_BACK,
+    KEY_DOWN,
+    KEY_ENTER,
+    KEY_LEFT,
+    KEY_RIGHT,
+    KEY_SELECT,
+    KEY_STATE_PRESS,
+    KEY_STATE_RELEASE,
+    KEY_STATE_REPEAT,
+    KEY_UP,
+)
 from g9n9n_remote.macro_runner import CommandMacroRunner, record_recent_macro
 from g9n9n_remote.skill_discovery import (
     DiscoveredCommand,
@@ -22,6 +35,11 @@ from g9n9n_remote.skill_discovery import (
 )
 
 PALETTE_TABS: tuple[str, ...] = ("pinned", "recent", "all")
+PALETTE_NAV_CODES: frozenset[int] = frozenset(
+    {KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_SELECT, KEY_ENTER, KEY_BACK}
+)
+_PALETTE_REPEAT_DELAY = 0.45
+_PALETTE_REPEAT_INTERVAL = 0.20
 
 
 def _effective_prefix(source: str, item_prefix: str, global_skill_prefix: str) -> str:
@@ -93,6 +111,10 @@ class PaletteController:
         self._selected_index = 0
         self._query = ""
         self._voice_capture = False
+        self._intercepted_codes: set[int] = set()
+        self._repeat_code: int | None = None
+        self._repeat_started_at: float | None = None
+        self._last_repeat_at: float | None = None
 
     @property
     def is_open(self) -> bool:
@@ -182,9 +204,107 @@ class PaletteController:
             self._selected_index = 0
             self._query = ""
             self._voice_capture = False
+            self._clear_repeat_locked()
             snap = self._snapshot_locked()
             self._write_state_locked(snap)
         self._notify_state_change(snap)
+
+    def on_voice_started(self) -> bool:
+        """Enable voice_capture on the 'all' tab if the palette is currently open."""
+        with self._lock:
+            if not self._is_open:
+                return False
+            self._active_tab = "all"
+            self._selected_index = 0
+            self._query = ""
+            self._voice_capture = True
+            snap = self._snapshot_locked()
+            self._write_state_locked(snap)
+        self._notify_state_change(snap)
+        return True
+
+    def handle_event(self, event: KeyEvent) -> bool:
+        """Intercept navigation/selection events while open (and trailing releases after close)."""
+        with self._lock:
+            open_now = self._is_open
+            intercepted = event.code in self._intercepted_codes
+
+        if not open_now:
+            if intercepted:
+                if event.value == KEY_STATE_RELEASE:
+                    with self._lock:
+                        self._intercepted_codes.discard(event.code)
+                    return True
+                if event.value == KEY_STATE_REPEAT:
+                    return True
+            return False
+
+        if event.code not in PALETTE_NAV_CODES:
+            return False
+
+        if event.value == KEY_STATE_RELEASE:
+            with self._lock:
+                self._intercepted_codes.discard(event.code)
+                if event.code == self._repeat_code:
+                    self._clear_repeat_locked()
+            return True
+
+        if event.value == KEY_STATE_REPEAT:
+            if event.code == KEY_UP:
+                self.move_up()
+            elif event.code == KEY_DOWN:
+                self.move_down()
+            return True
+
+        if event.value != KEY_STATE_PRESS:
+            return True
+
+        with self._lock:
+            self._intercepted_codes.add(event.code)
+            if event.code in (KEY_UP, KEY_DOWN):
+                self._repeat_code = event.code
+                self._repeat_started_at = event.timestamp
+                self._last_repeat_at = event.timestamp
+
+        if event.code == KEY_UP:
+            self.move_up()
+        elif event.code == KEY_DOWN:
+            self.move_down()
+        elif event.code == KEY_LEFT:
+            self.prev_tab()
+        elif event.code == KEY_RIGHT:
+            self.next_tab()
+        elif event.code in (KEY_SELECT, KEY_ENTER):
+            self.confirm()
+        elif event.code == KEY_BACK:
+            self.close()
+        return True
+
+    def tick(self, now: float) -> None:
+        """Sync disk state and advance hold-to-scroll repeat while open."""
+        self.sync_from_disk()
+        repeat_action: str | None = None
+        with self._lock:
+            if not self._is_open:
+                self._clear_repeat_locked()
+            elif (
+                self._repeat_code in (KEY_UP, KEY_DOWN)
+                and self._repeat_started_at is not None
+                and self._last_repeat_at is not None
+                and (now - self._repeat_started_at) >= _PALETTE_REPEAT_DELAY
+                and (now - self._last_repeat_at) >= _PALETTE_REPEAT_INTERVAL
+            ):
+                repeat_action = "up" if self._repeat_code == KEY_UP else "down"
+                self._last_repeat_at = now
+        if repeat_action == "up":
+            self.move_up()
+        elif repeat_action == "down":
+            self.move_down()
+
+    def _clear_repeat_locked(self) -> None:
+        self._repeat_code = None
+        self._repeat_started_at = None
+        self._last_repeat_at = None
 
     def toggle(self) -> bool:
         """Toggle palette open/closed state and return the new is_open value."""
@@ -293,20 +413,16 @@ class PaletteController:
             selected_cmd, macro = items[idx]
             target_macro = macro if macro is not None else _discovered_to_macro(selected_cmd)
             skill_prefix = self._config.skill_prefix
-            was_voice_capture = self._voice_capture
             self._is_open = False
             self._selected_index = 0
             self._query = ""
             self._voice_capture = False
+            self._clear_repeat_locked()
             runner = self._macro_runner
             on_execute = self._on_execute
             on_mru_update = self._on_mru_update
             snap = self._snapshot_locked()
             self._write_state_locked(snap)
-
-        if was_voice_capture and runner is not None:
-            # Allow the OSD window to hide and return Wayland focus to the terminal before Ctrl+Shift+V.
-            time.sleep(0.2)
 
         executed_ok = False
         if runner is not None:

@@ -528,11 +528,17 @@ class TestPaletteResilienceAndSync(unittest.TestCase):
         cfg = _sample_config()
         palette = PaletteController(config=cfg, discovered_commands=_sample_discovered())
         voice_events: list[bool] = []
+
+        def _on_voice(active: bool) -> None:
+            voice_events.append(active)
+            if active:
+                palette.on_voice_started()
+
         mapper = KeyMapper.from_config(
             RecordingSink(),
             cfg,
             palette=palette,
-            on_voice_active=voice_events.append,
+            on_voice_active=_on_voice,
         )
 
         # Open palette (defaults to 'pinned', voice_capture=False)

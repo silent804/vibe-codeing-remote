@@ -38,6 +38,7 @@ from g9n9n_remote.keycodes import (
     KEY_TV,
     KEY_U,
     KEY_UP,
+    KEY_V,
     KEY_VOICECOMMAND,
     KEY_VOLUMEDOWN,
     KEY_VOLUMEUP,
@@ -169,7 +170,7 @@ _HOTKEY_KEYS: dict[str, int] = {
     "s": 31,
     "t": 20,
     "u": KEY_U,
-    "v": 47,
+    "v": KEY_V,
     "w": 17,
     "x": 45,
     "y": 21,
@@ -220,6 +221,8 @@ class KeyMapper:
         switch_mic_codes: Iterable[int] = (),
         back_short_action: KeyCombo | None = None,
         on_tick: Callable[[float], None] | None = None,
+        on_macro: Callable[[str], None] | None = None,
+        macro_codes: Mapping[int, str] | None = None,
     ) -> None:
         self._sink = sink
         self._key_map = dict(DEFAULT_KEY_MAP) if key_map is None else dict(key_map)
@@ -229,6 +232,8 @@ class KeyMapper:
         self._switch_mic_codes = frozenset(switch_mic_codes)
         self._back_short_action = back_short_action or KeyCombo(key=KEY_ESC)
         self._on_tick = on_tick
+        self._on_macro = on_macro
+        self._macro_codes = dict(macro_codes) if macro_codes is not None else {}
         self._pressed_keys: list[int] = []
         self._back_pressed_at: float | None = None
         self._back_long_triggered = False
@@ -243,6 +248,7 @@ class KeyMapper:
         on_voice_active: Callable[[bool], None] | None = None,
         on_switch_mic: Callable[[], None] | None = None,
         on_tick: Callable[[float], None] | None = None,
+        on_macro: Callable[[str], None] | None = None,
     ) -> KeyMapper:
         """Build a KeyMapper configured from an AppConfig instance."""
         key_map: dict[int, KeyMapping] = dict(DEFAULT_KEY_MAP)
@@ -250,6 +256,7 @@ class KeyMapper:
         for voice_code in VOICE_KEY_CODES:
             key_map[voice_code] = voice_hotkey
         switch_mic_codes: set[int] = set()
+        macro_codes: dict[int, str] = {}
 
         for button, action in config.button_mappings.items():
             codes = BUTTON_KEYCODES.get(button)
@@ -259,6 +266,12 @@ class KeyMapper:
                 for code in codes:
                     key_map.pop(code, None)
                     switch_mic_codes.add(code)
+            elif action.startswith("macro:"):
+                macro_id = action[len("macro:") :].strip()
+                if macro_id:
+                    for code in codes:
+                        key_map.pop(code, None)
+                        macro_codes[code] = macro_id
             elif action in ("none", ""):
                 for code in codes:
                     key_map.pop(code, None)
@@ -284,6 +297,8 @@ class KeyMapper:
             switch_mic_codes=switch_mic_codes,
             back_short_action=back_short,
             on_tick=on_tick,
+            on_macro=on_macro,
+            macro_codes=macro_codes,
         )
 
     def handle_event(self, event: KeyEvent) -> None:
@@ -295,6 +310,11 @@ class KeyMapper:
         if event.code in self._switch_mic_codes:
             if event.value == KEY_STATE_PRESS and self._on_switch_mic is not None:
                 self._on_switch_mic()
+            return
+
+        if event.code in self._macro_codes:
+            if event.value == KEY_STATE_PRESS and self._on_macro is not None:
+                self._on_macro(self._macro_codes[event.code])
             return
 
         if event.code == KEY_BACK:

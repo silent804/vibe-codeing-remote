@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "g9n9n-remote"
+version = "0.1.0"
+description = "G9N9N Chromecast Voice Remote evdev/UInput key mapper for Vibe Coding on Linux"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "evdev",
+]
+
+[project.scripts]
+g9n9n-remote = "g9n9n_remote.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["g9n9n_remote*"]

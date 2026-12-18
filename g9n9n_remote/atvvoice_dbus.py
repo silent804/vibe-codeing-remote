@@ -35,12 +35,16 @@ def watch_atvvoice_mic(
     if gdbus_bin is None:
         _LOGGER.warning("gdbus not found; ATVVoice D-Bus mic watcher disabled")
         return
+    stdbuf_bin = shutil.which("stdbuf")
+    cmd = [gdbus_bin, "monitor", "--session", "--dest", bus_dest]
+    if stdbuf_bin is not None:
+        cmd = [stdbuf_bin, "-oL", *cmd]
 
     while not stop_event.is_set():
         proc: subprocess.Popen[str] | None = None
         try:
             proc = subprocess.Popen(
-                [gdbus_bin, "monitor", "--session", "--dest", bus_dest],
+                cmd,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
                 text=True,

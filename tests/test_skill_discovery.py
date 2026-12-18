@@ -219,6 +219,9 @@ class TestFuzzyMatcher(unittest.TestCase):
         ranked_slash = filter_commands(commands, "/usage")
         self.assertEqual(ranked_slash[0].id, "builtin:usage")
 
+        ranked_punct = filter_commands(commands, "grill me.")
+        self.assertEqual(ranked_punct[0].id, "claude:grill-me")
+
     def test_follows_symlinked_skill_directories(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

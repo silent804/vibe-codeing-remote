@@ -49,8 +49,9 @@ def make_hex_voice_handler(
 
     def _stop_and_print() -> None:
         result = active_runner.run([hex_bin, "dictation", "stop", "--print"], timeout=15.0)
-        if result.ok and result.stdout.strip() and on_transcript is not None:
-            on_transcript(result.stdout.strip())
+        transcript = result.stdout.strip().strip(" \t\r\n.,?!。，、;:\"'`")
+        if result.ok and transcript and on_transcript is not None:
+            on_transcript(transcript)
         elif not result.ok and result.returncode != 4:
             _LOGGER.warning(
                 "Hex dictation stop --print failed (rc=%s): %s",

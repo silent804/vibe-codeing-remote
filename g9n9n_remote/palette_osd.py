@@ -82,9 +82,9 @@ def format_osd_content(
             continue
         prefix = str(item.get("prefix", ""))
         command = str(item.get("command", ""))
-        label = str(item.get("label", ""))
+        source = str(item.get("source", ""))
         cmd_text = f"{prefix}{command}"
-        text = f"{cmd_text}  —  {label}" if label and label.lower() != command.lower() else cmd_text
+        text = f"{cmd_text}  [{source}]" if source else cmd_text
         is_sel = idx == selected_idx
         rows.append((is_sel, f"{'▶ ' if is_sel else '  '}{text}"))
     return header, rows

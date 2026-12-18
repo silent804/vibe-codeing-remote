@@ -9,8 +9,8 @@ from pathlib import Path
 import re
 from typing import Any
 
-_SEP_RE = re.compile(r"[\s\-_/:$]+")
-_PUNCT_TO_SPACE_RE = re.compile(r"[\-_/:$]+")
+_SEP_RE = re.compile(r"[\s\-_/:$.,?!。，、;\"'`]+")
+_PUNCT_TO_SPACE_RE = re.compile(r"[\-_/:$.,?!。，、;\"'`]+")
 _MULTISPACE_RE = re.compile(r"\s+")
 
 

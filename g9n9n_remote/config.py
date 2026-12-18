@@ -20,7 +20,7 @@ VALID_HEX_MODES = ("auto", "cli", "hotkey")
 VALID_SKILL_PREFIXES = ("auto", "/", "$", "")
 _MAC_RE = re.compile(r"^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$")
 VALID_BUTTONS = frozenset(BUTTON_KEYCODES) | {"back"}
-VALID_ACTIONS = frozenset(ACTION_MAP) | {"switch_mic", "none"}
+VALID_ACTIONS = frozenset(ACTION_MAP) | {"switch_mic", "none", "voice_skill"}
 
 DEFAULT_BUTTON_MAPPINGS: dict[str, str] = {
     "up": "up",

@@ -144,6 +144,12 @@ def main() -> int:
         macro_runner=macro_runner,
         state_path=config_path.parent / "palette_state.json",
     )
+
+    def _on_voice_skill(active: bool) -> None:
+        if active:
+            palette.open_voice_skill()
+        if voice_handler is not None:
+            voice_handler(active)
     stop_event = threading.Event()
     dbus_thread: threading.Thread | None = None
     if voice_controller is not None:
@@ -170,6 +176,7 @@ def main() -> int:
                 on_tick=None if voice_controller is None else voice_controller.tick,
                 on_macro=macro_handler,
                 palette=palette,
+                on_voice_skill=_on_voice_skill,
             ),
         )
     except KeyboardInterrupt:

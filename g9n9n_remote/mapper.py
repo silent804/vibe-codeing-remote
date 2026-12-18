@@ -235,6 +235,8 @@ class KeyMapper:
         macro_codes: Mapping[int, str] | None = None,
         palette: PaletteController | None = None,
         palette_codes: Iterable[int] = (),
+        on_voice_skill: Callable[[bool], None] | None = None,
+        voice_skill_codes: Iterable[int] = (),
     ) -> None:
         self._sink = sink
         self._key_map = dict(DEFAULT_KEY_MAP) if key_map is None else dict(key_map)
@@ -248,6 +250,9 @@ class KeyMapper:
         self._macro_codes = dict(macro_codes) if macro_codes is not None else {}
         self._palette = palette
         self._palette_codes = frozenset(palette_codes)
+        self._on_voice_skill = on_voice_skill
+        self._voice_skill_codes = frozenset(voice_skill_codes)
+        self._voice_skill_active = False
         self._palette_intercepted_codes: set[int] = set()
         self._palette_repeat_code: int | None = None
         self._palette_repeat_started_at: float | None = None
@@ -268,6 +273,7 @@ class KeyMapper:
         on_tick: Callable[[float], None] | None = None,
         on_macro: Callable[[str], None] | None = None,
         palette: PaletteController | None = None,
+        on_voice_skill: Callable[[bool], None] | None = None,
     ) -> KeyMapper:
         """Build a KeyMapper configured from an AppConfig instance."""
         key_map: dict[int, KeyMapping] = dict(DEFAULT_KEY_MAP)
@@ -277,6 +283,7 @@ class KeyMapper:
         switch_mic_codes: set[int] = set()
         macro_codes: dict[int, str] = {}
         palette_codes: set[int] = set()
+        voice_skill_codes: set[int] = set()
 
         for button, action in config.button_mappings.items():
             codes = BUTTON_KEYCODES.get(button)
@@ -290,6 +297,10 @@ class KeyMapper:
                 for code in codes:
                     key_map.pop(code, None)
                     palette_codes.add(code)
+            elif action == "voice_skill":
+                for code in codes:
+                    key_map.pop(code, None)
+                    voice_skill_codes.add(code)
             elif action.startswith("macro:"):
                 macro_id = action[len("macro:") :].strip()
                 if macro_id:
@@ -325,6 +336,8 @@ class KeyMapper:
             macro_codes=macro_codes,
             palette=palette,
             palette_codes=palette_codes,
+            on_voice_skill=on_voice_skill,
+            voice_skill_codes=voice_skill_codes,
         )
 
     def handle_event(self, event: KeyEvent) -> None:
@@ -348,6 +361,16 @@ class KeyMapper:
                 return
             if event.value == KEY_STATE_REPEAT:
                 return
+
+        if event.code in self._voice_skill_codes:
+            if self._on_voice_skill is not None:
+                if event.value == KEY_STATE_PRESS and not self._voice_skill_active:
+                    self._voice_skill_active = True
+                    self._on_voice_skill(True)
+                elif event.value == KEY_STATE_RELEASE and self._voice_skill_active:
+                    self._voice_skill_active = False
+                    self._on_voice_skill(False)
+            return
 
         if event.code in self._switch_mic_codes:
             if event.value == KEY_STATE_PRESS and self._on_switch_mic is not None:

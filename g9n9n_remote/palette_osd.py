@@ -93,10 +93,18 @@ def format_osd_content(
 class PaletteOsdWindow:
     """Floating always-on-top GTK3 OSD that mirrors Quick Command Palette state."""
 
-    def __init__(self, gtk_mod: Any, gdk_mod: Any) -> None:
+    def __init__(
+        self,
+        gtk_mod: Any,
+        gdk_mod: Any,
+        *,
+        on_query_change: Any = None,
+    ) -> None:
         self._gtk = gtk_mod
         self._gdk = gdk_mod
+        self._on_query_change = on_query_change
         self._last_state_key: tuple[Any, ...] | None = None
+        self._suppress_entry_signal = False
 
         win = gtk_mod.Window(type=gtk_mod.WindowType.TOPLEVEL)
         win.set_title("G9N9N Quick Command Palette")
@@ -128,6 +136,16 @@ class PaletteOsdWindow:
         self._tabs_label.get_style_context().add_class("g9n9n-osd-tabs")
         container.pack_start(self._tabs_label, False, False, 0)
 
+        self._entry: Any = None
+        if hasattr(gtk_mod, "Entry"):
+            entry = gtk_mod.Entry()
+            if hasattr(entry, "set_placeholder_text"):
+                entry.set_placeholder_text("Speak skill name...")
+            if hasattr(entry, "connect"):
+                entry.connect("changed", self._handle_entry_changed)
+            container.pack_start(entry, False, False, 4)
+            self._entry = entry
+
         self._rows_box = gtk_mod.Box(orientation=gtk_mod.Orientation.VERTICAL, spacing=2)
         container.pack_start(self._rows_box, False, False, 0)
 
@@ -153,15 +171,22 @@ class PaletteOsdWindow:
         except Exception:
             pass
 
+    def _handle_entry_changed(self, entry: Any) -> None:
+        if self._suppress_entry_signal or self._on_query_change is None:
+            return
+        self._on_query_change(entry.get_text())
+
     def sync(self, snapshot: dict[str, Any]) -> None:
         """Show, update, or hide the floating OSD based on a palette snapshot."""
         is_open = bool(snapshot.get("is_open"))
+        voice_capture = bool(snapshot.get("voice_capture"))
         items = snapshot.get("items") or []
         item_ids = tuple(
             str(item.get("id", "")) for item in items if isinstance(item, dict)
         )
         state_key = (
             is_open,
+            voice_capture,
             snapshot.get("active_tab"),
             snapshot.get("selected_index"),
             snapshot.get("query"),
@@ -172,8 +197,26 @@ class PaletteOsdWindow:
         self._last_state_key = state_key
 
         if not is_open:
+            self.window.set_accept_focus(False)
+            if self._entry is not None:
+                self._suppress_entry_signal = True
+                self._entry.set_text("")
+                self._suppress_entry_signal = False
+                self._entry.hide()
             self.window.hide()
             return
+
+        self.window.set_accept_focus(voice_capture)
+        if self._entry is not None:
+            if voice_capture:
+                query = str(snapshot.get("query") or "")
+                if self._entry.get_text() != query:
+                    self._suppress_entry_signal = True
+                    self._entry.set_text(query)
+                    self._suppress_entry_signal = False
+                self._entry.show()
+            else:
+                self._entry.hide()
 
         header, rows = format_osd_content(snapshot)
         self._tabs_label.set_text(header)
@@ -188,6 +231,13 @@ class PaletteOsdWindow:
                 ctx.add_class("g9n9n-osd-row-selected")
             self._rows_box.pack_start(lbl, False, False, 0)
         self.window.show_all()
+        if self._entry is not None and not voice_capture:
+            self._entry.hide()
+        if voice_capture:
+            if hasattr(self.window, "present"):
+                self.window.present()
+            if self._entry is not None and hasattr(self._entry, "grab_focus"):
+                self._entry.grab_focus()
 
 
 def load_gtk_osd_toolkit() -> tuple[Any, Any, Any] | None:
@@ -213,7 +263,15 @@ def attach_palette_osd(
     poll_ms: int = 120,
 ) -> PaletteOsdWindow:
     """Create a PaletteOsdWindow and poll backend.get_palette() on the GLib main loop."""
-    osd = PaletteOsdWindow(gtk_mod, gdk_mod)
+
+    def _on_query_change(query: str) -> None:
+        try:
+            snap = backend.palette_action("set_query", query=query)
+            osd.sync(snap)
+        except Exception:
+            pass
+
+    osd = PaletteOsdWindow(gtk_mod, gdk_mod, on_query_change=_on_query_change)
 
     def _poll() -> bool:
         try:

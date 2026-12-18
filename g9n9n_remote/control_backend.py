@@ -168,6 +168,7 @@ class ControlBackend:
                 "switch_mic",
                 "none",
                 "open_palette",
+                "voice_skill",
                 *macro_actions,
             }
         )

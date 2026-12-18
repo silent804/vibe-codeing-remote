@@ -179,6 +179,7 @@ class TestControlBackend(unittest.TestCase):
                         "switch_mic",
                         "none",
                         "open_palette",
+                        "voice_skill",
                         "macro:usage",
                         "macro:compact",
                         "macro:clear",
@@ -394,7 +395,7 @@ class TestControlBackend(unittest.TestCase):
             self.assertEqual(sorted(res["skipped"]), ["compact", "usage"])
             self.assertEqual(res["errors"], [])
             self.assertIn(
-                ("/home/user/.local/bin/hex", "vocabulary", "add", "grill-me", "grill me"),
+                ("/home/user/.local/bin/hex", "vocabulary", "add", "--sounds-like", "grill me", "grill-me"),
                 runner.calls,
             )
 

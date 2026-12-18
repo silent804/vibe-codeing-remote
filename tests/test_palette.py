@@ -497,6 +497,32 @@ class TestPaletteResilienceAndSync(unittest.TestCase):
         mapper.tick(1.8)
         self.assertEqual(palette.selected_index, 2)
 
+    def test_voice_skill_button_triggers_callback_and_opens_voice_capture_palette(self) -> None:
+        cfg = _sample_config()
+        cfg.button_mappings["volume_up"] = "voice_skill"
+        palette = PaletteController(config=cfg, discovered_commands=_sample_discovered())
+        events: list[bool] = []
+
+        def _on_voice_skill(active: bool) -> None:
+            events.append(active)
+            if active:
+                palette.open_voice_skill()
+
+        mapper = KeyMapper.from_config(
+            RecordingSink(),
+            cfg,
+            palette=palette,
+            on_voice_skill=_on_voice_skill,
+        )
+        mapper.handle_event(KeyEvent(code=115, value=KEY_STATE_PRESS, timestamp=1.0))
+        mapper.handle_event(KeyEvent(code=115, value=KEY_STATE_RELEASE, timestamp=1.4))
+
+        self.assertEqual(events, [True, False])
+        snap = palette.snapshot()
+        self.assertTrue(snap["is_open"])
+        self.assertEqual(snap["active_tab"], "all")
+        self.assertTrue(snap["voice_capture"])
+
 
 if __name__ == "__main__":
     unittest.main()

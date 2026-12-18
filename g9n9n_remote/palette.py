@@ -9,6 +9,7 @@ from pathlib import Path
 import sys
 import tempfile
 import threading
+import time
 from typing import Any
 
 from g9n9n_remote.config import AppConfig, CommandMacro
@@ -91,6 +92,7 @@ class PaletteController:
         self._active_tab = "pinned"
         self._selected_index = 0
         self._query = ""
+        self._voice_capture = False
 
     @property
     def is_open(self) -> bool:
@@ -143,6 +145,19 @@ class PaletteController:
             self._active_tab = "pinned"
             self._selected_index = 0
             self._query = ""
+            self._voice_capture = False
+            snap = self._snapshot_locked()
+            self._write_state_locked(snap)
+        self._notify_state_change(snap)
+
+    def open_voice_skill(self) -> None:
+        """Open the palette on 'all' tab with voice_capture enabled for Hex dictation."""
+        with self._lock:
+            self._is_open = True
+            self._active_tab = "all"
+            self._selected_index = 0
+            self._query = ""
+            self._voice_capture = True
             snap = self._snapshot_locked()
             self._write_state_locked(snap)
         self._notify_state_change(snap)
@@ -153,6 +168,7 @@ class PaletteController:
             self._is_open = False
             self._selected_index = 0
             self._query = ""
+            self._voice_capture = False
             snap = self._snapshot_locked()
             self._write_state_locked(snap)
         self._notify_state_change(snap)
@@ -164,11 +180,13 @@ class PaletteController:
                 self._is_open = False
                 self._selected_index = 0
                 self._query = ""
+                self._voice_capture = False
             else:
                 self._is_open = True
                 self._active_tab = "pinned"
                 self._selected_index = 0
                 self._query = ""
+                self._voice_capture = False
             is_open = self._is_open
             snap = self._snapshot_locked()
             self._write_state_locked(snap)
@@ -262,14 +280,20 @@ class PaletteController:
             selected_cmd, macro = items[idx]
             target_macro = macro if macro is not None else _discovered_to_macro(selected_cmd)
             skill_prefix = self._config.skill_prefix
+            was_voice_capture = self._voice_capture
             self._is_open = False
             self._selected_index = 0
             self._query = ""
+            self._voice_capture = False
             runner = self._macro_runner
             on_execute = self._on_execute
             on_mru_update = self._on_mru_update
             snap = self._snapshot_locked()
             self._write_state_locked(snap)
+
+        if was_voice_capture and runner is not None:
+            # Allow the OSD window to hide and return Wayland focus to the terminal before Ctrl+Shift+V.
+            time.sleep(0.2)
 
         executed_ok = False
         if runner is not None:
@@ -335,6 +359,7 @@ class PaletteController:
             active_tab = data.get("active_tab")
             selected_index = data.get("selected_index")
             query = data.get("query")
+            voice_capture = data.get("voice_capture")
             if isinstance(is_open, bool):
                 self._is_open = is_open
             if isinstance(active_tab, str) and active_tab in PALETTE_TABS:
@@ -343,6 +368,8 @@ class PaletteController:
                 self._selected_index = selected_index
             if isinstance(query, str):
                 self._query = query
+            if isinstance(voice_capture, bool):
+                self._voice_capture = voice_capture
             self._clamp_selection_locked()
             self._last_state_mtime_ns = mtime_ns
             return True
@@ -405,7 +432,7 @@ class PaletteController:
         by_id, ordered = self._catalog_locked()
         if tab == "pinned":
             return [
-                (_macro_to_discovered(macro), macro)
+                (_macro_to_discovered(macro, self._config.skill_prefix), macro)
                 for macro in self._config.macros
                 if macro.pinned
             ]
@@ -438,6 +465,7 @@ class PaletteController:
             "tabs": list(PALETTE_TABS),
             "selected_index": selected_index,
             "query": self._query,
+            "voice_capture": self._voice_capture,
             "items": serialized,
         }
 

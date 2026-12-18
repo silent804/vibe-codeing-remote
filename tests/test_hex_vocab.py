@@ -40,7 +40,7 @@ class FakeHexRunner:
                 raise self._list_result
             return self._list_result
         if len(args) >= 4 and args[1:3] == ("vocabulary", "add"):
-            term = args[3]
+            term = args[-1]
             scripted = self._add_results.get(term)
             if isinstance(scripted, Exception):
                 raise scripted
@@ -197,7 +197,7 @@ class TestSyncHexVocabulary(unittest.TestCase):
             runner.calls,
             [
                 ("hex", "vocabulary", "list"),
-                ("hex", "vocabulary", "add", "grill-me", "grill me"),
+                ("hex", "vocabulary", "add", "--sounds-like", "grill me", "grill-me"),
             ],
         )
 

@@ -190,7 +190,10 @@ def sync_hex_vocabulary(
             skipped.append(entry.term)
             continue
 
-        cmd = [hex_bin, "vocabulary", "add", entry.term, *entry.spellings]
+        cmd = [hex_bin, "vocabulary", "add"]
+        if entry.spellings:
+            cmd.extend(["--sounds-like", ",".join(entry.spellings)])
+        cmd.append(entry.term)
         try:
             result = active_runner.run(cmd)
         except OSError as exc:

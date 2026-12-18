@@ -1,43 +1,81 @@
 # G9N9N Vibe Coding Remote (`g9n9n-remote`)
 
-Use a **Chromecast Voice Remote (G9N9N)** (`18d1:9450`) as a one-handed Linux controller and push-to-talk voice input device for **Vibe Coding** with terminal AI tools (`claude`, `opencode`, `agy`) on `ubuntu:GNOME` + Wayland + PipeWire.
+Use a **Chromecast Voice Remote (G9N9N)** (`18d1:9450`) as a one-handed Linux controller, push-to-talk voice input device, and Quick Command Palette launcher for **Vibe Coding** with terminal AI tools (`claude`, `codex`, `opencode`, `agy`) on `ubuntu:GNOME` + Wayland + PipeWire.
+
+---
 
 ## Architecture Overview
 
 ```text
-  G9N9N Remote (BLE 18d1:9450)
-   ├── BLE GATT (ATVV / IMA-ADPCM) ──▶ b0o/ATVVoice ──▶ PipeWire Virtual Mic ──▶ Hex (~/.local/bin/hex)
-   └── BLE HID (/dev/input/event*) ──▶ g9n9n-remote (evdev grab + KeyMapper) ──▶ /dev/uinput Virtual Keyboard
+  G9N9N Remote (BLE 18d1:9450, 0x0110)
+   ├── BLE GATT (ATVV / IMA-ADPCM)
+   │     └──▶ b0o/ATVVoice (atvvoice.service) ──▶ PipeWire Virtual Mic
+   │            └── journalctl state watcher ──▶ VoiceController ──▶ hex dictation start/stop [--print]
+   └── BLE HID (/dev/input/event*)
+         └──▶ g9n9n-remote (evdev grab + KeyMapper)
+                ├──▶ /dev/uinput Virtual Keyboard (keys, combos, Ctrl+Shift+V + Enter)
+                ├──▶ wl-copy (Wayland clipboard for Command Macros)
+                ├──▶ wpctl (PipeWire Mic Switcher)
+                └──▶ ~/.config/g9n9n-remote/palette_state.json (atomic state sync)
+                       ├──▶ g9n9n-remote-ui: GTK3 Floating OSD (non-focus-stealing)
+                       ├──▶ g9n9n-remote-ui: GNOME Tray (AyatanaAppIndicator3)
+                       └──▶ g9n9n-remote-ui: Control Center Web UI (127.0.0.1:8765)
 ```
 
-1. **ATVVoice (`b0o/ATVVoice`)**: Independent Rust background service that handles Google's proprietary BLE ATVV handshake and IMA-ADPCM audio decoding, exposing the G9N9N microphone as a standard PipeWire virtual input source.
-2. **Key Mapper Daemon (`g9n9n-remote`)**: Python daemon that exclusively grabs (`evdev.InputDevice.grab()`) the G9N9N HID node, translates events through a pure state machine (`g9n9n_remote.mapper.KeyMapper`), emits mapped keys and modifier combos via `/dev/uinput`, releases held keys cleanly on exit, and automatically reconnects when the remote sleeps/disconnects.
-3. **Control Center (`g9n9n-remote-ui`)**: GNOME system tray icon (`AyatanaAppIndicator3`) and local Web Control Center (`http://127.0.0.1:8765`) for configuring `AppConfig`, switching PipeWire microphones, editing button mappings, and viewing service diagnostics/logs.
-4. **Hex (`~/.local/bin/hex`)**: Local offline speech-to-text tool triggered by the global hotkey `Ctrl+Alt+Space`, recording from the PipeWire default microphone and pasting transcribed text into the focused window.
+### Core Components & Tech Stack
 
-## G9N9N Button Mapping
+1. **`b0o/ATVVoice` (`~/.local/bin/atvvoice`, `atvvoice.service`)**: Rust BLE ATVV service that decodes IMA-ADPCM audio from the remote and exposes a PipeWire virtual microphone source. Because G9N9N `0x0110` sends voice button state over BLE ATVV rather than `/dev/input/event*`, `g9n9n_remote.atvvoice_dbus` watches `atvvoice.service` journal events to drive `VoiceController`.
+2. **Key Mapper Daemon (`g9n9n_remote`, `g9n9n-remote.service`)**: Pure-stdlib Python daemon (with `evdev` isolated in `evdev_adapter.py`) that exclusively grabs the G9N9N HID input device, maps keys and combos via `KeyMapper`, executes `CommandMacro` payloads (`wl-copy` + `UInput` `Ctrl+Shift+V` + optional `Enter`), manages the `PaletteController` state machine, and reconnects automatically on sleep/disconnect.
+3. **Control Center & Floating OSD (`g9n9n_remote.tray`, `g9n9n_remote.web_ui`, `g9n9n_remote.palette_osd`)**:
+   - **GNOME System Tray (`AyatanaAppIndicator3`)**: Custom `g9n9n-remote-tray.svg` top-bar icon to open settings, switch microphones, or restart services.
+   - **GTK3 Floating OSD (`WindowTypeHint.NOTIFICATION`)**: Non-focus-stealing overlay mirroring `palette_state.json` (`Pinned` / `Recent` / `All`) above your terminal, with a clickable `✕` close button and `Esc` fallback.
+   - **Local Web Control Center (`http://127.0.0.1:8765`)**: Configures `AppConfig`, button mappings, **Global Skill Prefix**, **Pinned ↔ All Skills** dual-list shuttle, and one-click **Hex Vocabulary Sync**.
+4. **Hex (`~/.local/bin/hex`)**: Local speech-to-text engine controlled via CLI (`hex dictation start/stop`, `hex dictation stop --print` when Command Palette is open, and `hex vocabulary add --sounds-like`) or global hotkey fallback (`Ctrl+Alt+Space`).
 
-Defined in `g9n9n_remote/mapper.py` (`DEFAULT_KEY_MAP` and `KeyMapper` Back state machine with `DEFAULT_LONG_PRESS_THRESHOLD = 0.5`s):
+---
 
-| G9N9N Button | Raw Linux Keycode(s) | Emitted Action | Vibe Coding Use Case |
+## Dependencies & Prerequisites
+
+| Layer | Dependency | Purpose |
+| --- | --- | --- |
+| **Python Package** | `python3 >= 3.11`, `evdev` | Core daemon (`g9n9n_remote` uses stdlib only; `evdev` is the sole PyPI dependency) |
+| **Wayland & Clipboard** | `wl-clipboard` (`wl-copy`), `/dev/uinput` | Safe pasting of `/usage`, `$skill`, and special characters into any terminal |
+| **GTK3 OSD & Tray** | `python3-gi`, `gir1.2-gtk-3.0`, `gir1.2-ayatanaappindicator3-0.1` | Floating Palette OSD and Ubuntu top-right tray icon |
+| **Audio & Notifications** | `pipewire-bin` (`wpctl`), `libnotify-bin` (`notify-send`), `psmisc` | Mic switching between G9N9N and PC mic, OSD toast notifications |
+| **External Binaries** | `Hex` (`~/.local/bin/hex`), `b0o/ATVVoice` (`~/.local/bin/atvvoice`) | Local STT engine and BLE ATVV microphone bridge |
+
+---
+
+## G9N9N Button Mapping & Usage
+
+Defined in `g9n9n_remote/mapper.py` and customizable in the Control Center (`http://127.0.0.1:8765`):
+
+| G9N9N Button | Keycode(s) | Default Action | Vibe Coding Use |
 | --- | --- | --- | --- |
-| **Voice / Assistant** | `KEY_ASSISTANT`, `KEY_SEARCH`, `KEY_VOICECOMMAND` | Hold/Release `Ctrl+Alt+Space` | Push-to-talk **Hex** voice dictation |
-| **D-pad** | `KEY_UP`, `KEY_DOWN`, `KEY_LEFT`, `KEY_RIGHT` | `Up` / `Down` / `Left` / `Right` | Browse prompt history & permission menus |
-| **OK / Select** | `KEY_SELECT`, `KEY_ENTER` | `Enter` | Submit prompt / confirm selection |
-| **Back (short press < 0.5s)** | `KEY_BACK` | `Esc` | Dismiss dialog / exit interactive mode |
-| **Back (long press >= 0.5s)** | `KEY_BACK` | `Ctrl+C` | Interrupt runaway generation or command |
-| **Mute** | `KEY_MUTE` | `Ctrl+C` | Instant interrupt (`SIGINT`) |
+| **Voice / Assistant** | BLE ATVV (`0x0110`) / `KEY_SEARCH` | `Hex` dictation (`start`/`stop`) | Normal mode: dictate into terminal. **While Palette is open**: `stop --print` fuzzy-searches `All` skills without stealing focus |
+| **D-pad** | `KEY_UP/DOWN/LEFT/RIGHT` | Arrow keys | Normal mode: navigate terminal. **In Palette**: move selection (hold to auto-repeat) & switch `Pinned` / `Recent` / `All` |
+| **OK / Select** | `KEY_SELECT`, `KEY_ENTER` | `Enter` | Normal mode: submit. **In Palette**: paste & execute selected skill/macro |
+| **Back (< 0.5s / >= 0.5s)** | `KEY_BACK` | `Esc` / `Ctrl+C` | Short press dismisses (or closes Palette); long press interrupts |
+| **Mute** | `KEY_MUTE` | `Ctrl+C` | Instant `SIGINT` |
 | **Home** | `KEY_HOMEPAGE`, `KEY_HOME` | `Shift+Tab` | Toggle planning / auto-accept mode |
-| **YouTube** | `KEY_MACRO1`, `KEY_WWW`, `KEY_PROG1` | `Alt+Tab` | Switch between terminal and editor/browser |
-| **Netflix** | `KEY_MACRO2`, `KEY_MEDIA`, `KEY_PROG2` | `Ctrl+U` | Clear current terminal input line |
-| **Input** | `KEY_TV` | Mic Switcher (`wpctl`) | Toggle PipeWire default mic (`Chromecast Remote` <-> built-in mic) |
-| **Volume + / -** | `KEY_VOLUMEUP` / `KEY_VOLUMEDOWN` | `PageUp` / `PageDown` | Scroll long AI output in terminal |
+| **YouTube** | `KEY_CAMERA_ACCESS_DISABLE` (`588`), `KEY_MACRO1`, `KEY_WWW`, `KEY_PROG1` | `Alt+Tab` | Switch windows (assignable to `open_palette` or `macro:<id>`) |
+| **Netflix** | `KEY_CAMERA_ACCESS_TOGGLE` (`589`), `KEY_MACRO2`, `KEY_MEDIA`, `KEY_PROG2` | `Ctrl+U` (recommended: `open_palette`) | Open/close **Quick Command Palette** |
+| **Input** | `KEY_TV` | `switch_mic` | Toggle PipeWire default mic (`Chromecast Remote` ↔ PC mic) |
+| **Volume + / -** | `KEY_VOLUMEUP` / `KEY_VOLUMEDOWN` | `PageUp` / `PageDown` | Scroll terminal output |
 
-## Setup & Verification Guide
+### Quick Command Palette & Voice Skill Search Workflow
+
+1. **Direct One-Button Macro**: Bind a button to `macro:usage` to immediately paste `/usage` + `Enter`.
+2. **Browse Pinned / Recent / All**: Press your `open_palette` button (e.g. **Netflix**), use **↑/↓** (hold to scroll) and **←/→** across `Pinned`, `Recent`, and `All`, then press **OK** to execute or **Back** (or OSD `✕` / `Esc`) to cancel.
+3. **Voice-Search Any Skill**: Press **Netflix** to open Palette → hold **Voice** and say `"ask matt"` or `"grill me"` → release **Voice** (`hex dictation stop --print` filters `All` automatically) → press **OK** to paste & run with your configured **Global Skill Prefix** (`Auto` / `/` / `$` / `none`).
+
+---
+
+## Setup & Installation
 
 ### 1. Pair G9N9N over Bluetooth
 
-Put the G9N9N remote into pairing mode (hold **Back** + **Home** until the LED pulses), then pair and trust it with `bluetoothctl`:
+Hold **Back** + **Home** on the remote until the LED pulses, then pair and trust via `bluetoothctl`:
 
 ```bash
 bluetoothctl
@@ -49,91 +87,38 @@ connect 70:4f:08:22:19:86
 quit
 ```
 
-Verify the HID input device appears:
-
-```bash
-grep -E 'Name|Vendor|Product' /proc/bus/input/devices | grep -A1 -i chromecast
-```
-
-### 2. Install `b0o/ATVVoice`
-
-Install [b0o/ATVVoice](https://github.com/b0o/ATVVoice) (Rust/Cargo) and place or symlink the binary at `~/.local/bin/atvvoice`:
-
-```bash
-cargo install --git https://github.com/b0o/ATVVoice
-ln -sf ~/.cargo/bin/atvvoice ~/.local/bin/atvvoice
-```
-
-Configure your remote's Bluetooth MAC address in `~/.config/atvvoice/env`:
-
-```bash
-mkdir -p ~/.config/atvvoice
-printf 'G9N9N_MAC=70:4f:08:22:19:86\n' > ~/.config/atvvoice/env
-```
-
-### 3. Install `g9n9n-remote`, udev Rules, and systemd User Services
-
-#### Option A: Debian / Ubuntu `.deb` Package (Recommended)
-
-Build the `.deb` package locally (or download `g9n9n-remote_*_all.deb` from GitHub Releases) and install it with `apt`:
-
-```bash
-./scripts/build-deb.sh
-sudo apt install ./dist/g9n9n-remote_*.deb
-systemctl --user enable --now g9n9n-remote.service
-```
-
-#### Option B: Cross-Distro Installer Script
-
-Run the installer from the repository root:
+### 2. One-Click Installer (Recommended)
 
 ```bash
 ./scripts/install.sh
+# Or include automatic ATVVoice installation:
+AUTO_INSTALL_ATVVOICE=1 ./scripts/install.sh
 ```
 
-What `scripts/install.sh` does:
-- Installs `deploy/60-g9n9n-remote.rules` to `/etc/udev/rules.d/60-g9n9n-remote.rules` (`uaccess` + `input` group permissions for `18d1:9450` and `/dev/uinput`).
-- Loads the `uinput` kernel module and persists it in `/etc/modules-load.d/uinput.conf`.
-- Installs `g9n9n-remote` via `pipx` (or a dedicated venv at `~/.local/share/g9n9n-remote/venv`) and exposes `~/.local/bin/g9n9n-remote` and `~/.local/bin/g9n9n-remote-ui`.
-- Installs `deploy/g9n9n-remote-ui.desktop` into `~/.local/share/applications/`.
-- Installs `deploy/g9n9n-remote.service` and `deploy/atvvoice.service` into `~/.config/systemd/user/`, reloads `systemd --user`, and enables `g9n9n-remote.service` (offering `./scripts/install-atvvoice.sh` if `~/.local/bin/atvvoice` is missing, or set `AUTO_INSTALL_ATVVOICE=1`).
+`scripts/install.sh` automatically:
+- Installs missing Ubuntu APT dependencies (`wl-clipboard`, `python3-gi`, `gir1.2-gtk-3.0`, `gir1.2-ayatanaappindicator3-0.1`, `libnotify-bin`, `pipewire-bin`, `psmisc`).
+- Loads `uinput` and installs `deploy/60-g9n9n-remote.rules`.
+- Installs `g9n9n-remote` into `~/.local/share/g9n9n-remote/venv` (`--system-site-packages`) and links `g9n9n-remote` and `g9n9n-remote-ui` in `~/.local/bin/`.
+- Installs systemd user services (`g9n9n-remote.service`, `atvvoice.service`), desktop launcher + custom SVG icon (`g9n9n-remote.svg`), and login autostart (`~/.config/autostart/g9n9n-remote-ui.desktop`).
 
-Check service logs and status, or launch the Control Center:
+To build a Debian/Ubuntu `.deb` package instead:
 
 ```bash
-systemctl --user status g9n9n-remote.service atvvoice.service
-journalctl --user -u g9n9n-remote.service -f
-g9n9n-remote-ui
+./scripts/build-deb.sh
+sudo apt install ./dist/g9n9n-remote_*_all.deb
 ```
 
-To uninstall a script-based installation cleanly:
+To uninstall:
 
 ```bash
 ./scripts/uninstall.sh
 ```
 
-### 4. Select the ATVVoice PipeWire Virtual Microphone
-
-With `atvvoice.service` running and the remote awake, list PipeWire audio sources and set the ATVVoice virtual microphone as the default input:
-
-```bash
-wpctl status
-# Locate the ATVVoice source ID under Audio -> Sources, then:
-wpctl set-default <ATVVOICE_SOURCE_ID>
-```
-
-You can also select it in **GNOME Settings -> Sound -> Input** and verify the input level meter moves while holding the Voice button.
-
-### 5. Configure Hex (`Ctrl+Alt+Space`) and Verify End-to-End
-
-1. Open **Hex** (`~/.local/bin/hex`) and set its global push-to-talk hotkey to **`Ctrl+Alt+Space`**.
-2. Focus a terminal running `claude`, `opencode`, or `agy`.
-3. Hold the **Voice** button on the G9N9N remote, speak a prompt, and release — Hex should transcribe and paste the text into the terminal.
-4. Press **OK** (`Enter`) to submit, **D-pad** to navigate, **Home** (`Shift+Tab`) to switch modes, **Back** short press (`Esc`) to dismiss, or **Back** long press / **Mute** (`Ctrl+C`) to interrupt.
+---
 
 ## Running Unit Tests
 
-All unit tests use only the Python standard library (`unittest`):
+All unit tests use only the Python standard library (`unittest`) and require no hardware or display server:
 
 ```bash
 python3 -m unittest discover -s tests -v

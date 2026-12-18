@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+import os
 from pathlib import Path
 import re
 from typing import Any
@@ -233,6 +234,33 @@ def _parse_command_file(path: Path, target: _ScanTarget) -> DiscoveredCommand | 
     )
 
 
+def _iter_target_files(base_dir: Path, pattern: str) -> list[Path]:
+    """Walk base_dir following symlinks (cycle-safe) and return matching Markdown files."""
+    want_skill_md = pattern == "**/SKILL.md"
+    matches: list[Path] = []
+    seen_dirs: set[tuple[int, int]] = set()
+    for root, dirnames, filenames in os.walk(base_dir, followlinks=True):
+        try:
+            st = os.stat(root)
+            dir_key = (st.st_dev, st.st_ino)
+        except OSError:
+            dirnames[:] = []
+            continue
+        if dir_key in seen_dirs:
+            dirnames[:] = []
+            continue
+        seen_dirs.add(dir_key)
+
+        for filename in sorted(filenames):
+            if want_skill_md:
+                if filename == "SKILL.md":
+                    matches.append(Path(root) / filename)
+            elif filename.endswith(".md"):
+                matches.append(Path(root) / filename)
+    matches.sort()
+    return matches
+
+
 def discover_commands(
     *,
     home_dir: Path | str | None = None,
@@ -251,7 +279,7 @@ def discover_commands(
     for target in _build_scan_targets(home, workspace):
         if not target.base_dir.is_dir():
             continue
-        for md_path in sorted(target.base_dir.glob(target.pattern)):
+        for md_path in _iter_target_files(target.base_dir, target.pattern):
             if not md_path.is_file():
                 continue
             parsed = _parse_command_file(md_path, target)

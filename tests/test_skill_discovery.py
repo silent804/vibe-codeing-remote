@@ -219,6 +219,30 @@ class TestFuzzyMatcher(unittest.TestCase):
         ranked_slash = filter_commands(commands, "/usage")
         self.assertEqual(ranked_slash[0].id, "builtin:usage")
 
+    def test_follows_symlinked_skill_directories(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "home"
+            workspace = root / "workspace"
+            workspace.mkdir()
+
+            agents_skill = home / ".agents" / "skills" / "grill-me"
+            agents_skill.mkdir(parents=True)
+            (agents_skill / "SKILL.md").write_text(
+                "---\nname: grill-me\ndescription: Stress test plan\n---\n",
+                encoding="utf-8",
+            )
+            claude_skills = home / ".claude" / "skills"
+            claude_skills.mkdir(parents=True)
+            (claude_skills / "grill-me").symlink_to(agents_skill, target_is_directory=True)
+
+            discovered = discover_commands(
+                home_dir=home,
+                workspace_dir=workspace,
+                include_builtins=False,
+            )
+            self.assertEqual([c.id for c in discovered], ["claude:/grill-me"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -210,28 +210,13 @@ class PaletteOsdWindow:
             self.window.hide()
             return
 
-        voice_mode_changed = voice_capture != self._last_voice_capture
+        # Keep NOTIFICATION non-focus-stealing so the terminal never loses focus;
+        # Hex transcripts arrive via `hex dictation stop --print` into palette.set_query().
         self._last_voice_capture = voice_capture
-        if voice_mode_changed:
-            # Remap as a DIALOG window so GNOME Wayland grants keyboard focus to the Entry.
-            self.window.hide()
-            self.window.set_type_hint(
-                self._gdk.WindowTypeHint.DIALOG
-                if voice_capture
-                else self._gdk.WindowTypeHint.NOTIFICATION
-            )
-        self.window.set_accept_focus(voice_capture)
-        self.window.set_focus_on_map(voice_capture)
+        self.window.set_accept_focus(False)
+        self.window.set_focus_on_map(False)
         if self._entry is not None:
-            if voice_capture:
-                query = str(snapshot.get("query") or "")
-                if self._entry.get_text() != query:
-                    self._suppress_entry_signal = True
-                    self._entry.set_text(query)
-                    self._suppress_entry_signal = False
-                self._entry.show()
-            else:
-                self._entry.hide()
+            self._entry.hide()
 
         header, rows = format_osd_content(snapshot)
         self._tabs_label.set_text(header)
@@ -246,13 +231,8 @@ class PaletteOsdWindow:
                 ctx.add_class("g9n9n-osd-row-selected")
             self._rows_box.pack_start(lbl, False, False, 0)
         self.window.show_all()
-        if self._entry is not None and not voice_capture:
+        if self._entry is not None:
             self._entry.hide()
-        if voice_capture:
-            if hasattr(self.window, "present"):
-                self.window.present()
-            if self._entry is not None and hasattr(self._entry, "grab_focus"):
-                self._entry.grab_focus()
 
 
 def load_gtk_osd_toolkit() -> tuple[Any, Any, Any] | None:

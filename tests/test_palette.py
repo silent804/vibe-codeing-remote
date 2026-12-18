@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import tempfile
+import threading
 import time
 import unittest
 
@@ -548,6 +549,41 @@ class TestPaletteResilienceAndSync(unittest.TestCase):
         self.assertTrue(snap["is_open"])
         self.assertEqual(snap["active_tab"], "all")
         self.assertTrue(snap["voice_capture"])
+
+    def test_hex_voice_handler_stop_print_updates_palette_query_when_open(self) -> None:
+        from g9n9n_remote.__main__ import make_hex_voice_handler
+
+        class FakeRunner:
+            def __init__(self) -> None:
+                self.calls: list[tuple[str, ...]] = []
+
+            def run(self, cmd, timeout=5.0):
+                self.calls.append(tuple(cmd))
+                return CommandResult(args=tuple(cmd), returncode=0, stdout="usage\n", stderr="")
+
+        palette = PaletteController(config=_sample_config(), discovered_commands=_sample_discovered())
+        palette.open_voice_skill()
+        done = threading.Event()
+        received: list[str] = []
+
+        def _on_transcript(text: str) -> None:
+            received.append(text)
+            palette.set_query(text)
+            done.set()
+
+        runner = FakeRunner()
+        handler = make_hex_voice_handler(
+            "hex",
+            runner=runner,
+            print_mode_fn=lambda: palette.is_open,
+            on_transcript=_on_transcript,
+        )
+        handler(False)
+        self.assertTrue(done.wait(timeout=2.0))
+        self.assertEqual(runner.calls, [("hex", "dictation", "stop", "--print")])
+        self.assertEqual(received, ["usage"])
+        self.assertEqual(palette.query, "usage")
+        self.assertEqual(palette.snapshot()["items"][0]["command"], "usage")
 
 
 if __name__ == "__main__":

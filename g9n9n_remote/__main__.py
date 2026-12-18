@@ -37,9 +37,31 @@ def find_hex_binary() -> str | None:
     return None
 
 
-def make_hex_voice_handler(hex_bin: str) -> Callable[[bool], None]:
+def make_hex_voice_handler(
+    hex_bin: str,
+    runner: CommandRunner | None = None,
+    *,
+    print_mode_fn: Callable[[], bool] | None = None,
+    on_transcript: Callable[[str], None] | None = None,
+) -> Callable[[bool], None]:
     """Return a callback that starts/stops Hex dictation directly via CLI."""
+    active_runner = runner if runner is not None else SubprocessCommandRunner()
+
+    def _stop_and_print() -> None:
+        result = active_runner.run([hex_bin, "dictation", "stop", "--print"], timeout=15.0)
+        if result.ok and result.stdout.strip() and on_transcript is not None:
+            on_transcript(result.stdout.strip())
+        elif not result.ok and result.returncode != 4:
+            _LOGGER.warning(
+                "Hex dictation stop --print failed (rc=%s): %s",
+                result.returncode,
+                result.stderr.strip(),
+            )
+
     def _on_voice_active(active: bool) -> None:
+        if not active and print_mode_fn is not None and print_mode_fn():
+            threading.Thread(target=_stop_and_print, daemon=True).start()
+            return
         action = "start" if active else "stop"
         try:
             subprocess.Popen(
@@ -129,7 +151,12 @@ def main() -> int:
     voice_controller: VoiceController | None = None
     if hex_bin is not None:
         _LOGGER.info("Using Hex CLI dictation control via %s", hex_bin)
-        hex_voice_cb = make_hex_voice_handler(hex_bin)
+        hex_voice_cb = make_hex_voice_handler(
+            hex_bin,
+            runner=runner,
+            print_mode_fn=lambda: palette.is_open,
+            on_transcript=palette.set_query,
+        )
 
         def _on_dictation(active: bool) -> None:
             if active and palette.is_open:

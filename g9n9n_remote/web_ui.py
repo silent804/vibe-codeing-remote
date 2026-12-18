@@ -377,8 +377,8 @@ _HTML_PAGE = """<!DOCTYPE html>
       </div>
       <div class="split-grid">
         <div>
-          <h3 style="margin:0 0 0.6rem;font-size:0.95rem;">Configured Macros</h3>
-          <div id="macrosList">Loading macros...</div>
+          <h3 style="margin:0 0 0.6rem;font-size:0.95rem;">Pinned Palette (Left — Remote Pinned Tab)</h3>
+          <div id="macrosList">Loading pinned macros...</div>
           <div class="macro-row">
             <div class="macro-row-head">
               <strong>Add Custom Macro</strong>
@@ -405,8 +405,16 @@ _HTML_PAGE = """<!DOCTYPE html>
           </div>
         </div>
         <div>
-          <h3 style="margin:0 0 0.6rem;font-size:0.95rem;">Skill Discovery</h3>
+          <h3 style="margin:0 0 0.6rem;font-size:0.95rem;">All Skills (Right — Click &larr; Pin to Add)</h3>
           <div class="toolbar">
+            <select id="skillSourceFilter" style="width:auto;margin:0;">
+              <option value="">All Sources</option>
+              <option value="builtin">builtin</option>
+              <option value="claude">claude</option>
+              <option value="codex">codex</option>
+              <option value="opencode">opencode</option>
+              <option value="antigravity">antigravity</option>
+            </select>
             <input id="skillSearchInput" type="text" placeholder="Filter skills (e.g. tdd, grill me, usage)..." style="flex:1;margin:0;" />
             <button type="button" class="secondary" id="searchSkillsBtn">Search</button>
           </div>
@@ -679,13 +687,19 @@ _HTML_PAGE = """<!DOCTYPE html>
       return sel;
     }
 
+    let currentMacros = [];
+    let currentSkills = [];
+
     function renderMacros(macros) {
+      currentMacros = macros || [];
       const container = document.getElementById("macrosList");
-      if (!macros || !macros.length) {
-        container.textContent = "No command macros configured.";
+      const pinnedMacros = currentMacros.filter(m => Boolean(m.pinned));
+      const unpinnedMacros = currentMacros.filter(m => !m.pinned);
+      if (!pinnedMacros.length && !unpinnedMacros.length) {
+        container.textContent = "No pinned macros. Click ← Pin on any skill on the right.";
         return;
       }
-      const nodes = macros.map(macro => {
+      const makeMacroRow = (macro) => {
         const row = document.createElement("div");
         row.className = "macro-row";
 
@@ -740,36 +754,31 @@ _HTML_PAGE = """<!DOCTYPE html>
         enterLabel.appendChild(enterBox);
         enterLabel.appendChild(document.createTextNode("Enter"));
 
-        const pinLabel = document.createElement("label");
-        pinLabel.style.margin = "0";
-        pinLabel.style.display = "flex";
-        pinLabel.style.alignItems = "center";
-        pinLabel.style.gap = "0.3rem";
-        pinLabel.style.color = "var(--text)";
-        const pinBox = document.createElement("input");
-        pinBox.type = "checkbox";
-        pinBox.checked = Boolean(macro.pinned);
-        pinLabel.appendChild(pinBox);
-        pinLabel.appendChild(document.createTextNode("Pinned"));
-
         extra.appendChild(aliasesInput);
         extra.appendChild(enterLabel);
-        extra.appendChild(pinLabel);
 
-        const saveBtn = document.createElement("button");
-        saveBtn.type = "button";
-        saveBtn.className = "secondary";
-        saveBtn.textContent = "Save";
-        saveBtn.addEventListener("click", () => upsertMacro({
+        const buildPayload = (pinnedVal) => ({
           id: macro.id,
           label: labelInput.value.trim(),
           command: cmdInput.value.trim(),
           prefix: prefixSel.value,
           auto_enter: enterBox.checked,
-          pinned: pinBox.checked,
+          pinned: pinnedVal,
           aliases: parseAliases(aliasesInput.value),
           source: macro.source || "custom",
-        }));
+        });
+
+        const shuttleBtn = document.createElement("button");
+        shuttleBtn.type = "button";
+        shuttleBtn.className = "secondary";
+        shuttleBtn.textContent = macro.pinned ? "Unpin →" : "← Pin";
+        shuttleBtn.addEventListener("click", () => upsertMacro(buildPayload(!macro.pinned)));
+
+        const saveBtn = document.createElement("button");
+        saveBtn.type = "button";
+        saveBtn.className = "secondary";
+        saveBtn.textContent = "Save";
+        saveBtn.addEventListener("click", () => upsertMacro(buildPayload(Boolean(macro.pinned))));
 
         const delBtn = document.createElement("button");
         delBtn.type = "button";
@@ -777,6 +786,7 @@ _HTML_PAGE = """<!DOCTYPE html>
         delBtn.textContent = "Delete";
         delBtn.addEventListener("click", () => deleteMacro(macro.id));
 
+        actions.appendChild(shuttleBtn);
         actions.appendChild(saveBtn);
         actions.appendChild(delBtn);
         head.appendChild(titleWrap);
@@ -786,7 +796,32 @@ _HTML_PAGE = """<!DOCTYPE html>
         row.appendChild(fields);
         row.appendChild(extra);
         return row;
-      });
+      };
+
+      const nodes = [];
+      if (!pinnedMacros.length) {
+        const emptyNote = document.createElement("div");
+        emptyNote.style.color = "var(--muted)";
+        emptyNote.style.fontSize = "0.85rem";
+        emptyNote.style.marginBottom = "0.6rem";
+        emptyNote.textContent = "No pinned items yet. Click ← Pin on the right to add.";
+        nodes.push(emptyNote);
+      } else {
+        for (const m of pinnedMacros) {
+          nodes.push(makeMacroRow(m));
+        }
+      }
+      if (unpinnedMacros.length) {
+        const subHead = document.createElement("div");
+        subHead.style.color = "var(--muted)";
+        subHead.style.fontSize = "0.82rem";
+        subHead.style.margin = "0.75rem 0 0.35rem";
+        subHead.textContent = "Unpinned Saved Macros";
+        nodes.push(subHead);
+        for (const m of unpinnedMacros) {
+          nodes.push(makeMacroRow(m));
+        }
+      }
       container.replaceChildren(...nodes);
     }
 
@@ -808,6 +843,7 @@ _HTML_PAGE = """<!DOCTYPE html>
         });
         notify("Saved macro: " + payload.id);
         await loadMacros();
+        await loadSkills();
         await loadConfig();
         await loadPalette();
       } catch (err) {
@@ -824,6 +860,7 @@ _HTML_PAGE = """<!DOCTYPE html>
         });
         notify("Deleted macro: " + id);
         await loadMacros();
+        await loadSkills();
         await loadConfig();
         await loadPalette();
       } catch (err) {
@@ -832,12 +869,27 @@ _HTML_PAGE = """<!DOCTYPE html>
     }
 
     function renderSkills(skills) {
+      currentSkills = skills || [];
       const container = document.getElementById("skillsList");
-      if (!skills || !skills.length) {
-        container.textContent = "No matching skills discovered.";
+      const sourceFilter = document.getElementById("skillSourceFilter").value || "";
+      const pinnedIds = new Set(currentMacros.filter(m => m.pinned).map(m => m.id));
+      const pinnedCmds = new Set(
+        currentMacros.filter(m => m.pinned).map(m => `${m.source || ""}:${m.command || ""}`)
+      );
+      const available = currentSkills.filter(skill => {
+        if (sourceFilter && skill.source !== sourceFilter) return false;
+        if (pinnedIds.has(skill.id)) return false;
+        if (skill.source === "builtin" && currentMacros.some(m => m.pinned && m.command === skill.command && m.source === "builtin")) {
+          return false;
+        }
+        if (pinnedCmds.has(`${skill.source || ""}:${skill.command || ""}`)) return false;
+        return true;
+      });
+      if (!available.length) {
+        container.textContent = "No unpinned matching skills.";
         return;
       }
-      const nodes = skills.map(skill => {
+      const nodes = available.map(skill => {
         const row = document.createElement("div");
         row.className = "skill-row";
 
@@ -855,7 +907,7 @@ _HTML_PAGE = """<!DOCTYPE html>
 
         const addBtn = document.createElement("button");
         addBtn.type = "button";
-        addBtn.textContent = "Pin Macro";
+        addBtn.textContent = "← Pin";
         addBtn.addEventListener("click", () => upsertMacro({
           id: skill.id,
           label: skill.label || skill.command,
@@ -867,8 +919,8 @@ _HTML_PAGE = """<!DOCTYPE html>
           source: skill.source || "custom",
         }));
 
-        head.appendChild(info);
         head.appendChild(addBtn);
+        head.appendChild(info);
         row.appendChild(head);
 
         if (skill.description) {
@@ -989,6 +1041,7 @@ _HTML_PAGE = """<!DOCTYPE html>
     document.getElementById("syncHexVocabBtn").addEventListener("click", syncHexVocabulary);
     document.getElementById("searchSkillsBtn").addEventListener("click", loadSkills);
     document.getElementById("skillSearchInput").addEventListener("input", loadSkills);
+    document.getElementById("skillSourceFilter").addEventListener("change", () => renderSkills(currentSkills));
     document.getElementById("addCustomMacroBtn").addEventListener("click", () => {
       const label = document.getElementById("newMacroLabel").value.trim();
       const command = document.getElementById("newMacroCommand").value.trim();

@@ -1,4 +1,4 @@
-"""Watch ATVVoice D-Bus MicStateChanged signals to trigger voice dictation."""
+"""Watch ATVVoice journal/D-Bus events to trigger voice dictation."""
 
 from collections.abc import Callable
 import logging
@@ -24,19 +24,29 @@ def parse_mic_state_changed_line(line: str) -> bool | None:
     return None
 
 
+def parse_atvvoice_journal_line(line: str) -> bool | None:
+    """Parse an atvvoice journal line for AUDIO_START / AUDIO_STOP transitions."""
+    if "AUDIO_START" in line:
+        return True
+    if "AUDIO_STOP" in line or "closing mic" in line:
+        return False
+    return None
+
+
 def watch_atvvoice_mic(
     on_voice_active: Callable[[bool], None],
     stop_event: threading.Event,
     *,
-    bus_dest: str = "org.atvvoice.chromecast-remote",
+    service_unit: str = "atvvoice.service",
 ) -> None:
-    """Monitor ATVVoice D-Bus signals and invoke on_voice_active on state changes."""
-    gdbus_bin = shutil.which("gdbus")
-    if gdbus_bin is None:
-        _LOGGER.warning("gdbus not found; ATVVoice D-Bus mic watcher disabled")
+    """Monitor atvvoice.service logs and invoke on_voice_active on mic state changes."""
+    journalctl_bin = shutil.which("journalctl")
+    if journalctl_bin is None:
+        _LOGGER.warning("journalctl not found; ATVVoice mic watcher disabled")
         return
+
+    cmd = [journalctl_bin, "--user", "-u", service_unit, "-f", "-n", "0", "-o", "cat"]
     stdbuf_bin = shutil.which("stdbuf")
-    cmd = [gdbus_bin, "monitor", "--session", "--dest", bus_dest]
     if stdbuf_bin is not None:
         cmd = [stdbuf_bin, "-oL", *cmd]
 
@@ -54,12 +64,12 @@ def watch_atvvoice_mic(
                 for line in proc.stdout:
                     if stop_event.is_set():
                         break
-                    state = parse_mic_state_changed_line(line)
+                    state = parse_atvvoice_journal_line(line)
                     if state is not None:
-                        _LOGGER.info("ATVVoice MicStateChanged -> %s", state)
+                        _LOGGER.info("ATVVoice mic state -> %s", state)
                         on_voice_active(state)
         except OSError as exc:
-            _LOGGER.warning("ATVVoice D-Bus monitor failed: %s", exc)
+            _LOGGER.warning("ATVVoice journal watcher failed: %s", exc)
         finally:
             if proc is not None and proc.poll() is None:
                 proc.terminate()

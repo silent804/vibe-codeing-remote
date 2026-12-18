@@ -17,6 +17,8 @@ from g9n9n_remote.evdev_adapter import (
     list_evdev_devices,
 )
 from g9n9n_remote.mapper import KeyMapper
+from g9n9n_remote.mic_switcher import toggle_microphone
+from g9n9n_remote.system import CommandRunner, SubprocessCommandRunner
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -49,6 +51,23 @@ def make_hex_voice_handler(hex_bin: str) -> Callable[[bool], None]:
     return _on_voice_active
 
 
+def make_switch_mic_handler(runner: CommandRunner | None = None) -> Callable[[], None]:
+    """Return a non-blocking callback that toggles the active PipeWire microphone."""
+    active_runner = runner if runner is not None else SubprocessCommandRunner()
+
+    def _run_toggle() -> None:
+        try:
+            target = toggle_microphone(active_runner, notify=True)
+            _LOGGER.info("Switched default microphone to %s (node %d)", target.name, target.node_id)
+        except Exception as exc:
+            _LOGGER.warning("Failed to switch microphone: %s", exc)
+
+    def _on_switch_mic() -> None:
+        threading.Thread(target=_run_toggle, daemon=True).start()
+
+    return _on_switch_mic
+
+
 def main() -> int:
     """Run the G9N9N key-mapping daemon with automatic reconnect."""
     def _handle_sigterm(_signum: int, _frame: object) -> None:
@@ -69,6 +88,7 @@ def main() -> int:
         _LOGGER.info("Using %s hotkey fallback for voice control", config.hex_hotkey)
         voice_handler = None
 
+    switch_mic_handler = make_switch_mic_handler()
     sink = EvdevUInputSink()
     stop_event = threading.Event()
     dbus_thread: threading.Thread | None = None
@@ -90,6 +110,7 @@ def main() -> int:
                 sink,
                 config,
                 on_voice_active=voice_handler,
+                on_switch_mic=switch_mic_handler,
             ),
         )
     except KeyboardInterrupt:

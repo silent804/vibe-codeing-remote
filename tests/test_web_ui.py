@@ -945,6 +945,30 @@ class TestWebUIHttpApi(unittest.TestCase):
                 runner.calls,
             )
 
+    def test_api_skills_refresh_rescans_and_restarts_daemon(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            backend, runner, _, _ = _make_backend(Path(tmp))
+            status, content_type, raw = handle_request(
+                backend,
+                "POST",
+                "/api/skills/refresh",
+                headers={
+                    "Content-Type": "application/json",
+                    "Origin": "http://127.0.0.1:8765",
+                },
+                body=b'{"query": "usage"}',
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(content_type, "application/json")
+            payload = json.loads(raw.decode("utf-8"))
+            self.assertTrue(payload["ok"])
+            self.assertTrue(payload["restarted"])
+            self.assertEqual(payload["skills"][0]["command"], "usage")
+            self.assertIn(
+                ("systemctl", "--user", "restart", "g9n9n-remote.service"),
+                runner.calls,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

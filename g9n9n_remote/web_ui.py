@@ -27,6 +27,7 @@ _KNOWN_PATHS = frozenset(
         "/api/service/restart",
         "/api/logs",
         "/api/skills",
+        "/api/skills/refresh",
         "/api/macros",
         "/api/palette",
         "/api/palette/action",
@@ -417,6 +418,7 @@ _HTML_PAGE = """<!DOCTYPE html>
             </select>
             <input id="skillSearchInput" type="text" placeholder="Filter skills (e.g. tdd, grill me, usage)..." style="flex:1;margin:0;" />
             <button type="button" class="secondary" id="searchSkillsBtn">Search</button>
+            <button type="button" class="secondary" id="refreshSkillsBtn" title="Re-scan local AI CLI skill directories">↻ Refresh</button>
           </div>
           <div id="skillsList">Loading skills...</div>
         </div>
@@ -945,6 +947,22 @@ _HTML_PAGE = """<!DOCTYPE html>
       }
     }
 
+    async function refreshSkills() {
+      try {
+        const q = document.getElementById("skillSearchInput").value || "";
+        const res = await api("/api/skills/refresh", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({ query: q }),
+        });
+        renderSkills(res.skills || []);
+        await loadPalette();
+        notify(`Refreshed ${res.total ?? (res.skills || []).length} skills.`);
+      } catch (err) {
+        notify("Skills refresh failed: " + err.message, true);
+      }
+    }
+
     async function syncHexVocabulary() {
       try {
         const res = await api("/api/hex/vocabulary/sync", {
@@ -1040,6 +1058,7 @@ _HTML_PAGE = """<!DOCTYPE html>
     document.getElementById("refreshLogsBtn").addEventListener("click", loadLogs);
     document.getElementById("syncHexVocabBtn").addEventListener("click", syncHexVocabulary);
     document.getElementById("searchSkillsBtn").addEventListener("click", loadSkills);
+    document.getElementById("refreshSkillsBtn").addEventListener("click", refreshSkills);
     document.getElementById("skillSearchInput").addEventListener("input", loadSkills);
     document.getElementById("skillSourceFilter").addEventListener("change", () => renderSkills(currentSkills));
     document.getElementById("addCustomMacroBtn").addEventListener("click", () => {
@@ -1221,6 +1240,19 @@ def handle_request(
         try:
             return _json_response(200, backend.list_skills(query=q))
         except (ValueError, TypeError) as exc:
+            return _json_response(400, {"error": str(exc)})
+
+    if route == "/api/skills/refresh":
+        if method != "POST":
+            return _json_response(405, {"error": "Method not allowed"})
+        header_err = _validate_post_headers(headers)
+        if header_err is not None:
+            return header_err
+        try:
+            payload = _parse_json_body(body) if body else {}
+            q = payload.get("query", "")
+            return _json_response(200, backend.refresh_skills(query=q))
+        except (json.JSONDecodeError, ValueError, TypeError) as exc:
             return _json_response(400, {"error": str(exc)})
 
     if route == "/api/macros":

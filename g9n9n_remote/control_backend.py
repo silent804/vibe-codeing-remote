@@ -286,6 +286,23 @@ class ControlBackend:
             "total": len(matched),
         }
 
+    def refresh_skills(self, query: str = "") -> dict[str, Any]:
+        """Re-scan installed AI CLI skills, refresh PaletteController, and restart daemon."""
+        if not isinstance(query, str):
+            raise TypeError(f"query must be a str, got {type(query).__name__}")
+        commands = self._skill_discoverer()
+        if self._palette is not None:
+            self._palette.refresh_discovered(commands)
+        restarted = self._restart_remote_daemon()
+        matched = filter_commands(commands, query)
+        return {
+            "ok": True,
+            "skills": [serialize_command(cmd) for cmd in matched],
+            "query": query,
+            "total": len(matched),
+            "restarted": restarted,
+        }
+
     def get_macros(self) -> dict[str, Any]:
         """Return configured CommandMacros and MRU macro IDs."""
         config = load_config(self.config_path)

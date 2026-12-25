@@ -60,10 +60,12 @@ def run_daemon(
     max_cycles: int | None = None,
     log: logging.Logger | None = None,
     mapper_factory: Callable[[], KeyMapper] | None = None,
+    on_reconnect: Callable[[], None] | None = None,
 ) -> None:
     """Continuously discover G9N9N and run mapping sessions with reconnect recovery."""
     active_logger = _LOGGER if log is None else log
     cycles = 0
+    has_connected = False
 
     try:
         while not _should_stop(stop_event, cycles, max_cycles):
@@ -84,6 +86,12 @@ def run_daemon(
             try:
                 source = open_source(target.path)
                 active_logger.info("Connected to G9N9N remote at %s", target.path)
+                if has_connected and on_reconnect is not None:
+                    try:
+                        on_reconnect()
+                    except Exception as exc:
+                        active_logger.warning("Reconnect callback failed: %s", exc)
+                has_connected = True
                 session_mapper = None if mapper_factory is None else mapper_factory()
                 run_session(source, sink, mapper=session_mapper)
             except OSError as exc:

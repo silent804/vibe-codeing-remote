@@ -1,8 +1,10 @@
 import errno
 import threading
+import time
 import unittest
 from collections.abc import Iterable
 
+from g9n9n_remote.__main__ import make_reconnect_atvvoice_handler
 from g9n9n_remote.daemon import run_daemon
 from g9n9n_remote.discovery import InputDeviceInfo
 from g9n9n_remote.events import KeyEvent
@@ -14,6 +16,7 @@ from g9n9n_remote.keycodes import (
     KEY_STATE_RELEASE,
     KEY_UP,
 )
+from g9n9n_remote.system import CommandResult
 
 G9N9N_INFO = InputDeviceInfo(
     path="/dev/input/event5",
@@ -242,6 +245,111 @@ class TestDaemonReconnect(unittest.TestCase):
         )
 
         self.assertEqual(sleeps, [0.5])
+
+    def test_on_reconnect_called_only_after_initial_connect(self) -> None:
+        source1 = _FakeSource(
+            events=[],
+            raise_after=OSError(errno.ENODEV, "No such device"),
+        )
+        source2 = _FakeSource(
+            events=[
+                KeyEvent(code=KEY_UP, value=KEY_STATE_PRESS),
+                KeyEvent(code=KEY_UP, value=KEY_STATE_RELEASE),
+            ]
+        )
+        sources = iter([source1, source2])
+        reconnect_calls = 0
+        sink = _FakeSink()
+
+        def on_reconnect() -> None:
+            nonlocal reconnect_calls
+            reconnect_calls += 1
+
+        run_daemon(
+            list_devices=lambda: [G9N9N_INFO],
+            open_source=lambda _path: next(sources),
+            sink=sink,
+            poll_interval=0.1,
+            sleep_fn=lambda _delay: None,
+            max_cycles=2,
+            on_reconnect=on_reconnect,
+        )
+
+        self.assertEqual(reconnect_calls, 1)
+
+    def test_on_reconnect_error_does_not_abort_session(self) -> None:
+        source1 = _FakeSource(
+            events=[],
+            raise_after=OSError(errno.ENODEV, "No such device"),
+        )
+        source2 = _FakeSource(
+            events=[
+                KeyEvent(code=KEY_UP, value=KEY_STATE_PRESS),
+                KeyEvent(code=KEY_UP, value=KEY_STATE_RELEASE),
+            ]
+        )
+        sources = iter([source1, source2])
+        sink = _FakeSink()
+
+        def failing_reconnect() -> None:
+            raise RuntimeError("boom")
+
+        run_daemon(
+            list_devices=lambda: [G9N9N_INFO],
+            open_source=lambda _path: next(sources),
+            sink=sink,
+            poll_interval=0.1,
+            sleep_fn=lambda _delay: None,
+            max_cycles=2,
+            on_reconnect=failing_reconnect,
+        )
+
+        self.assertEqual(
+            sink.writes,
+            [
+                (KEY_UP, KEY_STATE_PRESS),
+                (KEY_UP, KEY_STATE_RELEASE),
+            ],
+        )
+
+    def test_reconnect_atvvoice_handler_runs_restart_and_respects_cooldown(self) -> None:
+        class _FakeRunner:
+            def __init__(self) -> None:
+                self.commands: list[list[str]] = []
+                self.done = threading.Event()
+
+            def run(self, command: list[str]) -> CommandResult:
+                self.commands.append(list(command))
+                self.done.set()
+                return CommandResult(args=tuple(command), returncode=0, stdout="", stderr="")
+
+        runner = _FakeRunner()
+        now = [100.0]
+        handler = make_reconnect_atvvoice_handler(
+            runner,
+            cooldown_seconds=15.0,
+            clock=lambda: now[0],
+        )
+
+        handler()
+        self.assertTrue(runner.done.wait(timeout=1.0))
+        self.assertEqual(
+            runner.commands,
+            [["systemctl", "--user", "restart", "atvvoice.service"]],
+        )
+
+        # Within cooldown: ignored
+        runner.done.clear()
+        now[0] = 110.0
+        handler()
+        time.sleep(0.05)
+        self.assertEqual(len(runner.commands), 1)
+
+        # After cooldown: runs again
+        now[0] = 116.0
+        handler()
+        self.assertTrue(runner.done.wait(timeout=1.0))
+        self.assertEqual(len(runner.commands), 2)
 
 
 if __name__ == "__main__":

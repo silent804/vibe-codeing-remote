@@ -4,6 +4,7 @@ from collections.abc import Callable
 import logging
 import signal
 import threading
+import time
 
 from g9n9n_remote.atvvoice_dbus import reopen_atvvoice_mic, watch_atvvoice_mic
 from g9n9n_remote.config import DEFAULT_CONFIG_PATH, AppConfig, load_config, save_config
@@ -39,6 +40,47 @@ def make_switch_mic_handler(runner: CommandRunner | None = None) -> Callable[[],
         threading.Thread(target=_run_toggle, daemon=True).start()
 
     return _on_switch_mic
+
+
+def make_reconnect_atvvoice_handler(
+    runner: CommandRunner | None = None,
+    *,
+    cooldown_seconds: float = 15.0,
+    clock: Callable[[], float] = time.monotonic,
+) -> Callable[[], None]:
+    """Return a cooldown-gated callback that restarts atvvoice.service on remote reconnect."""
+    active_runner = runner if runner is not None else SubprocessCommandRunner()
+    lock = threading.Lock()
+    last_restart_at: float | None = None
+
+    def _run_restart() -> None:
+        try:
+            result = active_runner.run(["systemctl", "--user", "restart", "atvvoice.service"])
+            if result.ok:
+                _LOGGER.info("Restarted atvvoice.service after G9N9N reconnect")
+            else:
+                _LOGGER.warning(
+                    "Failed to restart atvvoice.service after reconnect (rc=%s): %s",
+                    result.returncode,
+                    result.stderr.strip(),
+                )
+        except Exception as exc:
+            _LOGGER.warning("Failed to restart atvvoice.service after reconnect: %s", exc)
+
+    def _on_reconnect() -> None:
+        nonlocal last_restart_at
+        with lock:
+            now = clock()
+            if last_restart_at is not None and (now - last_restart_at) < cooldown_seconds:
+                _LOGGER.info(
+                    "Skipping atvvoice.service restart on reconnect (cooldown %.1fs)",
+                    cooldown_seconds - (now - last_restart_at),
+                )
+                return
+            last_restart_at = now
+        threading.Thread(target=_run_restart, daemon=True).start()
+
+    return _on_reconnect
 
 
 def make_macro_handler(
@@ -149,6 +191,7 @@ def main() -> int:
             open_source=EvdevInputSource,
             sink=sink,
             stop_event=stop_event,
+            on_reconnect=make_reconnect_atvvoice_handler(runner),
             mapper_factory=lambda: KeyMapper.from_config(
                 sink,
                 config,

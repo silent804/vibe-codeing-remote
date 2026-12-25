@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Callable, Sequence
+import logging
 from pathlib import Path
 import signal
 import threading
 from typing import Any
 import webbrowser
+
+_LOGGER = logging.getLogger(__name__)
 
 from g9n9n_remote.control_backend import ControlBackend
 from g9n9n_remote.palette_osd import attach_palette_osd, load_gtk_osd_toolkit
@@ -124,6 +127,23 @@ def _build_tray_menu(
     switch_item.connect("activate", on_switch_mic)
     switch_item.show()
     menu.append(switch_item)
+
+    def on_restart_atvvoice(_widget: Any) -> None:
+        def _worker() -> None:
+            try:
+                backend.restart_service("atvvoice.service")
+            except Exception as exc:
+                _LOGGER.warning("Failed to restart atvvoice.service from tray: %s", exc)
+            finally:
+                summary = _safe_summary(backend)
+                glib_mod.idle_add(_apply_summary, summary)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    restart_item = gtk_mod.MenuItem(label="Restart ATVVoice")
+    restart_item.connect("activate", on_restart_atvvoice)
+    restart_item.show()
+    menu.append(restart_item)
 
     open_item = gtk_mod.MenuItem(label="Open Control Center")
     open_item.connect("activate", lambda _widget: browser_opener(url))

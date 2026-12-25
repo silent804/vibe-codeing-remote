@@ -35,6 +35,7 @@ class _FakeBackend:
             "g9n9n_connected": True,
         }
         self.switch_calls = 0
+        self.restarted_services: list[str] = []
 
     def get_status(self) -> dict:
         return self.status
@@ -42,6 +43,10 @@ class _FakeBackend:
     def switch_mic(self) -> dict:
         self.switch_calls += 1
         return {"ok": True}
+
+    def restart_service(self, service: str) -> dict:
+        self.restarted_services.append(service)
+        return {"ok": True, "service": service}
 
 
 class _FakeServer:
@@ -282,6 +287,13 @@ class TestTrayLauncherAndFallback(unittest.TestCase):
             while fake_backend.switch_calls < 1 and time.monotonic() < deadline:
                 time.sleep(0.01)
             self.assertEqual(fake_backend.switch_calls, 1)
+
+            restart_item = next(i for i in menu.items if i.get_label() == "Restart ATVVoice")
+            restart_item.activate()
+            deadline = time.monotonic() + 1.0
+            while len(fake_backend.restarted_services) < 1 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertEqual(fake_backend.restarted_services, ["atvvoice.service"])
 
             open_item = next(i for i in menu.items if i.get_label() == "Open Control Center")
             open_item.activate()

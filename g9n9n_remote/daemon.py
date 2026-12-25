@@ -61,6 +61,8 @@ def run_daemon(
     log: logging.Logger | None = None,
     mapper_factory: Callable[[], KeyMapper] | None = None,
     on_reconnect: Callable[[], None] | None = None,
+    on_connect: Callable[[str, bool], None] | None = None,
+    on_disconnect: Callable[[str, OSError], None] | None = None,
 ) -> None:
     """Continuously discover G9N9N and run mapping sessions with reconnect recovery."""
     active_logger = _LOGGER if log is None else log
@@ -86,6 +88,12 @@ def run_daemon(
             try:
                 source = open_source(target.path)
                 active_logger.info("Connected to G9N9N remote at %s", target.path)
+                reconnected = has_connected
+                if on_connect is not None:
+                    try:
+                        on_connect(target.path, reconnected)
+                    except Exception as exc:
+                        active_logger.warning("Connect callback failed: %s", exc)
                 if has_connected and on_reconnect is not None:
                     try:
                         on_reconnect()
@@ -100,6 +108,11 @@ def run_daemon(
                     target.path,
                     exc,
                 )
+                if on_disconnect is not None:
+                    try:
+                        on_disconnect(target.path, exc)
+                    except Exception as cb_exc:
+                        active_logger.warning("Disconnect callback failed: %s", cb_exc)
             finally:
                 if source is not None:
                     try:

@@ -42,6 +42,69 @@ def make_switch_mic_handler(runner: CommandRunner | None = None) -> Callable[[],
     return _on_switch_mic
 
 
+def make_connection_notifier(
+    runner: CommandRunner | None = None,
+    *,
+    enabled: bool = True,
+) -> tuple[Callable[[str, bool], None], Callable[[str, OSError], None]]:
+    """Return non-blocking desktop notification callbacks for remote connect/disconnect."""
+    active_runner = runner if runner is not None else SubprocessCommandRunner()
+
+    def _send(body: str, *, urgency: str = "normal") -> None:
+        if not enabled:
+            return
+        cmd = [
+            "notify-send",
+            "-u",
+            urgency,
+            "-a",
+            "G9N9N Remote",
+            "-i",
+            "input-gaming",
+            "-h",
+            "string:x-canonical-private-synchronous:g9n9n-connection",
+            "G9N9N Remote",
+            body,
+        ]
+        try:
+            result = active_runner.run(cmd)
+            if not result.ok:
+                _LOGGER.warning(
+                    "Connection notification failed (rc=%s): %s",
+                    result.returncode,
+                    result.stderr.strip(),
+                )
+        except Exception as exc:
+            _LOGGER.warning("Connection notification failed: %s", exc)
+
+    def _on_connect(_path: str, reconnected: bool) -> None:
+        if not enabled:
+            return
+        message = (
+            "Reconnected."
+            if reconnected
+            else "Connected."
+        )
+        threading.Thread(
+            target=_send,
+            args=(message,),
+            kwargs={"urgency": "normal"},
+            daemon=True,
+        ).start()
+
+    def _on_disconnect(_path: str, _exc: OSError) -> None:
+        if not enabled:
+            return
+        threading.Thread(
+            target=_send,
+            args=("Disconnected. Waiting to reconnect...",),
+            kwargs={"urgency": "normal"},
+            daemon=True,
+        ).start()
+
+    return _on_connect, _on_disconnect
+
+
 def make_reconnect_atvvoice_handler(
     runner: CommandRunner | None = None,
     *,
@@ -185,13 +248,19 @@ def main() -> int:
         )
         dbus_thread.start()
 
+    on_connect, on_disconnect = make_connection_notifier(
+        runner,
+        enabled=config.notify_connection,
+    )
+
     try:
         run_daemon(
             list_devices=list_evdev_devices,
             open_source=EvdevInputSource,
             sink=sink,
             stop_event=stop_event,
-            on_reconnect=make_reconnect_atvvoice_handler(runner),
+            on_connect=on_connect,
+            on_disconnect=on_disconnect,
             mapper_factory=lambda: KeyMapper.from_config(
                 sink,
                 config,

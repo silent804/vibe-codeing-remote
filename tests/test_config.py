@@ -25,6 +25,7 @@ class TestAppConfig(unittest.TestCase):
         self.assertEqual(cfg.keep_alive_s, 10)
         self.assertEqual(cfg.voice_mode, "hold_to_talk")
         self.assertFalse(cfg.auto_reopen)
+        self.assertTrue(cfg.notify_connection)
         self.assertEqual(cfg.max_recording_s, 0)
         self.assertEqual(cfg.long_press_threshold_s, 0.5)
         self.assertEqual(cfg.hex_mode, "auto")
@@ -81,6 +82,7 @@ class TestAppConfig(unittest.TestCase):
                 keep_alive_s=15,
                 voice_mode="toggle",
                 auto_reopen=True,
+                notify_connection=False,
                 max_recording_s=120,
                 long_press_threshold_s=0.75,
                 hex_mode="hotkey",
@@ -109,6 +111,8 @@ class TestAppConfig(unittest.TestCase):
             AppConfig(max_recording_s=-1)
         with self.assertRaises(TypeError):
             AppConfig(gain_db=True)  # type: ignore[arg-type]
+        with self.assertRaises(TypeError):
+            AppConfig(notify_connection="yes")  # type: ignore[arg-type]
         with self.assertRaises(ValueError):
             AppConfig(mac="not-a-mac")
         with self.assertRaises(ValueError):

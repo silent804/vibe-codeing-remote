@@ -322,6 +322,10 @@ _HTML_PAGE = """<!DOCTYPE html>
       <input id="keep_alive_s" type="number" min="0" step="1" />
       <label for="frame_timeout_s">Frame Timeout (s)</label>
       <input id="frame_timeout_s" type="number" min="0" step="1" />
+      <div class="row-check">
+        <input id="notify_connection" type="checkbox" />
+        <label for="notify_connection" style="margin:0;color:var(--text);">Desktop notifications on connect/disconnect</label>
+      </div>
     </section>
 
     <section class="card">
@@ -594,6 +598,7 @@ _HTML_PAGE = """<!DOCTYPE html>
           document.getElementById(key).value = cfg[key];
         }
         document.getElementById("auto_reopen").checked = Boolean(cfg.auto_reopen);
+        document.getElementById("notify_connection").checked = cfg.notify_connection !== false;
         document.getElementById("skill_prefix").value = cfg.skill_prefix ?? "auto";
         renderMappings(cfg);
       } catch (err) {
@@ -614,6 +619,7 @@ _HTML_PAGE = """<!DOCTYPE html>
           frame_timeout_s: parseInt(document.getElementById("frame_timeout_s").value, 10),
           voice_mode: document.getElementById("voice_mode").value,
           auto_reopen: document.getElementById("auto_reopen").checked,
+          notify_connection: document.getElementById("notify_connection").checked,
           max_recording_s: parseInt(document.getElementById("max_recording_s").value, 10),
           hex_mode: document.getElementById("hex_mode").value,
           hex_hotkey: document.getElementById("hex_hotkey").value.trim(),

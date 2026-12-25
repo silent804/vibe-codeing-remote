@@ -4,7 +4,10 @@ import time
 import unittest
 from collections.abc import Iterable
 
-from g9n9n_remote.__main__ import make_reconnect_atvvoice_handler
+from g9n9n_remote.__main__ import (
+    make_connection_notifier,
+    make_reconnect_atvvoice_handler,
+)
 from g9n9n_remote.daemon import run_daemon
 from g9n9n_remote.discovery import InputDeviceInfo
 from g9n9n_remote.events import KeyEvent
@@ -350,6 +353,83 @@ class TestDaemonReconnect(unittest.TestCase):
         handler()
         self.assertTrue(runner.done.wait(timeout=1.0))
         self.assertEqual(len(runner.commands), 2)
+
+    def test_on_connect_and_on_disconnect_callbacks(self) -> None:
+        source1 = _FakeSource(
+            events=[],
+            raise_after=OSError(errno.ENODEV, "No such device"),
+        )
+        source2 = _FakeSource(events=[])
+        sources = iter([source1, source2])
+        events: list[tuple[str, object]] = []
+        sink = _FakeSink()
+
+        def on_connect(path: str, reconnected: bool) -> None:
+            events.append(("connect", (path, reconnected)))
+
+        def on_disconnect(path: str, exc: OSError) -> None:
+            events.append(("disconnect", (path, exc.errno)))
+
+        run_daemon(
+            list_devices=lambda: [G9N9N_INFO],
+            open_source=lambda _path: next(sources),
+            sink=sink,
+            poll_interval=0.1,
+            sleep_fn=lambda _delay: None,
+            max_cycles=2,
+            on_connect=on_connect,
+            on_disconnect=on_disconnect,
+        )
+
+        self.assertEqual(
+            events,
+            [
+                ("connect", (G9N9N_INFO.path, False)),
+                ("disconnect", (G9N9N_INFO.path, errno.ENODEV)),
+                ("connect", (G9N9N_INFO.path, True)),
+            ],
+        )
+
+    def test_connection_notifier_sends_english_notifications_and_respects_enabled(self) -> None:
+        class _FakeRunner:
+            def __init__(self) -> None:
+                self.commands: list[list[str]] = []
+                self.done = threading.Event()
+
+            def run(self, command: list[str]) -> CommandResult:
+                self.commands.append(list(command))
+                self.done.set()
+                return CommandResult(args=tuple(command), returncode=0, stdout="", stderr="")
+
+        runner = _FakeRunner()
+        on_connect, on_disconnect = make_connection_notifier(runner, enabled=True)
+
+        on_connect("/dev/input/event19", False)
+        self.assertTrue(runner.done.wait(timeout=1.0))
+        self.assertIn("Connected.", runner.commands[-1])
+
+        runner.done.clear()
+        on_disconnect("/dev/input/event19", OSError(errno.ENODEV, "No such device"))
+        self.assertTrue(runner.done.wait(timeout=1.0))
+        self.assertIn("Disconnected. Waiting to reconnect...", runner.commands[-1])
+        self.assertIn("normal", runner.commands[-1])
+        self.assertIn(
+            "string:x-canonical-private-synchronous:g9n9n-connection",
+            runner.commands[-1],
+        )
+
+        runner.done.clear()
+        on_connect("/dev/input/event19", True)
+        self.assertTrue(runner.done.wait(timeout=1.0))
+        self.assertIn("Reconnected.", runner.commands[-1])
+
+        disabled_runner = _FakeRunner()
+        off_connect, off_disconnect = make_connection_notifier(disabled_runner, enabled=False)
+        off_connect("/dev/input/event19", False)
+        off_connect("/dev/input/event19", True)
+        off_disconnect("/dev/input/event19", OSError(errno.ENODEV, "No such device"))
+        time.sleep(0.05)
+        self.assertEqual(disabled_runner.commands, [])
 
 
 if __name__ == "__main__":

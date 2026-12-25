@@ -176,6 +176,7 @@ class AppConfig:
     keep_alive_s: int = 10
     voice_mode: str = "hold_to_talk"
     auto_reopen: bool = False
+    notify_connection: bool = True
     max_recording_s: int = 0
     long_press_threshold_s: float = 0.5
     hex_mode: str = "auto"
@@ -215,6 +216,10 @@ class AppConfig:
         if not isinstance(self.auto_reopen, bool):
             raise TypeError(
                 f"auto_reopen must be a bool, got {type(self.auto_reopen).__name__}"
+            )
+        if not isinstance(self.notify_connection, bool):
+            raise TypeError(
+                f"notify_connection must be a bool, got {type(self.notify_connection).__name__}"
             )
         if self.hex_mode not in VALID_HEX_MODES:
             raise ValueError(
@@ -278,6 +283,7 @@ class AppConfig:
             keep_alive_s=data.get("keep_alive_s", defaults.keep_alive_s),
             voice_mode=data.get("voice_mode", defaults.voice_mode),
             auto_reopen=data.get("auto_reopen", defaults.auto_reopen),
+            notify_connection=data.get("notify_connection", defaults.notify_connection),
             max_recording_s=data.get("max_recording_s", defaults.max_recording_s),
             long_press_threshold_s=data.get(
                 "long_press_threshold_s", defaults.long_press_threshold_s
